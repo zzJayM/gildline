@@ -6,11 +6,8 @@ if [ "${GILDLINE_SANDBOX:-}" != "1" ]; then
     echo "Build isolation tools are not available on this host." >&2
     exit 78
   fi
-  NET_ARGS=(--net)
-  if [ "${3:-0}" = "1" ]; then
-    NET_ARGS=()
-  fi
-  exec unshare --user --map-root-user --mount --pid --fork --ipc --uts --kill-child --propagation private "${NET_ARGS[@]}" \
+  # Builds stay off the host network. The third argument is kept for callers and is ignored.
+  exec unshare --user --map-root-user --mount --pid --fork --ipc --uts --net --kill-child --propagation private \
     env GILDLINE_SANDBOX=1 "$0" "$@"
 fi
 
@@ -68,10 +65,6 @@ mount --bind "$WORKDIR" "$ROOT/work"
 if [ ! -w "$ROOT/dev/null" ]; then
   echo "Sandbox device files are not usable." >&2
   exit 78
-fi
-
-if [ "$ALLOW_NETWORK" = "1" ] && [ -f /etc/resolv.conf ]; then
-  cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
 fi
 
 STEPS=${*:-true}

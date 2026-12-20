@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { actorForGit, signIn, signUp } from "../src/lib/accounts";
 import { setFallbackActor } from "../src/lib/actor";
-import { enqueueBuild, saveBuildDefinition, waitForBuild } from "../src/lib/builds";
+import { enqueueBuild, getBuildDefinition, saveBuildDefinition, waitForBuild } from "../src/lib/builds";
 import { closeDb, sql } from "../src/lib/db";
 import { createMonitor, recordAgentReport } from "../src/lib/monitor";
 import { hashSecret, verifySecret } from "../src/lib/password";
@@ -93,7 +93,27 @@ describe("git repositories and builds", () => {
     const script = await readFile(path.join(process.cwd(), "scripts", "sandbox-build.sh"), "utf8");
     expect(script).toContain("unshare");
     expect(script).toContain("chroot");
+    expect(script).toContain("--net");
+    expect(script).not.toContain("NET_ARGS");
     expect(script).toContain("exit 78");
+  });
+
+  it("keeps a requested build network closed", async () => {
+    const project = await getProjectByKey("LEDGER");
+    const repo = await createRepository({
+      name: "closed-net",
+      summary: "Network stays closed",
+      projectId: project!.id,
+    });
+    const saved = await saveBuildDefinition({
+      repositoryId: repo.id,
+      steps: "true",
+      timeoutSeconds: 20,
+      allowNetwork: true,
+    });
+    expect(saved.allowNetwork).toBe(false);
+    const stored = await getBuildDefinition(repo.id);
+    expect(stored?.allowNetwork).toBe(false);
   });
 });
 

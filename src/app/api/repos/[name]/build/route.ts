@@ -14,7 +14,7 @@ export async function POST(request: Request, context: { params: Promise<{ name: 
         repositoryId: repository.id,
         steps: requireText(body.steps, "Steps", 4000),
         timeoutSeconds: Number(body.timeoutSeconds ?? 60),
-        allowNetwork: Boolean(body.allowNetwork),
+        allowNetwork: false,
       });
     }
     if (body.start) {

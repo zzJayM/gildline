@@ -51,22 +51,24 @@ export async function saveBuildDefinition(input: {
   const steps = input.steps.trim();
   if (!steps) throw new InputError("Add at least one build step");
   const timeoutSeconds = Math.min(300, Math.max(10, Math.round(input.timeoutSeconds || 60)));
+  // Builds run in a private network namespace. A saved request cannot open the host network.
+  const allowNetwork = false;
   const existing = await getBuildDefinition(repo.id);
   const now = new Date().toISOString();
   if (existing) {
     await sql(
       "update build_definitions set steps = $2, timeout_seconds = $3, allow_network = $4, updated_at = $5 where id = $1",
-      [existing.id, steps, timeoutSeconds, input.allowNetwork, now],
+      [existing.id, steps, timeoutSeconds, allowNetwork, now],
     );
-    return { ...existing, steps, timeoutSeconds, allowNetwork: input.allowNetwork };
+    return { ...existing, steps, timeoutSeconds, allowNetwork };
   }
   const id = newId();
   await sql(
     `insert into build_definitions (id, workspace_id, repository_id, steps, timeout_seconds, allow_network, updated_at)
      values ($1,$2,$3,$4,$5,$6,$7)`,
-    [id, workspaceId, repo.id, steps, timeoutSeconds, input.allowNetwork, now],
+    [id, workspaceId, repo.id, steps, timeoutSeconds, allowNetwork, now],
   );
-  return { id, repositoryId: repo.id, steps, timeoutSeconds, allowNetwork: input.allowNetwork };
+  return { id, repositoryId: repo.id, steps, timeoutSeconds, allowNetwork };
 }
 
 export async function enqueueBuild(input: {
@@ -178,7 +180,7 @@ function runSandbox(
     .filter(Boolean)
     .join(" && ");
   return new Promise((resolve) => {
-    const child = spawn("bash", [script, work, String(definition.timeoutSeconds), definition.allowNetwork ? "1" : "0", steps], {
+    const child = spawn("bash", [script, work, String(definition.timeoutSeconds), "0", steps], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";

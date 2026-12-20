@@ -122,7 +122,7 @@ On Alerts, save an email address, Slack webhook, or PagerDuty routing key. While
 
 ### Builds
 
-Builds need Linux user namespaces plus `unshare`, `chroot`, `prlimit`, and `timeout`. Gildline runs each build in that sandbox, with a time limit, a memory limit, and no network unless you allow it. If those tools are missing, the build fails instead of running on the host.
+Builds need Linux user namespaces plus `unshare`, `chroot`, `prlimit`, and `timeout`. Gildline runs each build in that sandbox, with a time limit, a memory limit, and no network. If those tools are missing, the build fails instead of running on the host.
 
 Connect the repository to a project and save at least one build step before starting a build.
 

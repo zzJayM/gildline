@@ -75,7 +75,7 @@ export function BuildForm({ repoName, defaultSteps }: { repoName: string; defaul
       const result = await sendJson<{ runId?: string }>(`/api/repos/${repoName}/build`, "POST", {
         steps: String(data.get("steps") ?? ""),
         timeoutSeconds: Number(data.get("timeoutSeconds") ?? 60),
-        allowNetwork: data.get("allowNetwork") === "on",
+        allowNetwork: false,
         start,
         ref: String(data.get("ref") ?? "main"),
       });
@@ -111,10 +111,7 @@ export function BuildForm({ repoName, defaultSteps }: { repoName: string; defaul
         <span>Timeout, seconds</span>
         <input name="timeoutSeconds" type="number" min={10} max={300} defaultValue={60} />
       </label>
-      <label className="row">
-        <input name="allowNetwork" type="checkbox" />
-        <span>Allow network inside the sandbox</span>
-      </label>
+      <p className="muted">Builds run without network access.</p>
       {error ? <p className="error-text">{error}</p> : null}
       {ok ? <p className="ok-text">{ok}</p> : null}
       <div className="row">
