@@ -98,6 +98,46 @@ describe("git repositories and builds", () => {
     expect(script).toContain("exit 78");
   });
 
+  it("refuses another build after a workshop reaches its start limit", async () => {
+    const project = await getProjectByKey("HARBOR");
+    const repo = await createRepository({
+      name: "build-limit",
+      summary: "Build limit",
+      projectId: project!.id,
+    });
+    const work = await mkdtemp(path.join(tmpdir(), "gildline-limit-"));
+    try {
+      await runGit(["init", "-b", "main"], work);
+      await runGit(["config", "user.email", "ada@example.com"], work);
+      await runGit(["config", "user.name", "Ada Voss"], work);
+      await writeFile(path.join(work, "README.md"), "Limit\n");
+      await runGit(["add", "README.md"], work);
+      await runGit(["commit", "-m", "Add a readme"], work);
+      await runGit(["remote", "add", "gildline", repoDiskPath(repo.workspaceId, repo.name)], work);
+      await runGit(["push", "gildline", "main"], work);
+      await saveBuildDefinition({
+        repositoryId: repo.id,
+        steps: "true",
+        timeoutSeconds: 20,
+        allowNetwork: false,
+      });
+      const startedAt = new Date().toISOString();
+      for (let index = 0; index < 10; index += 1) {
+        await sql(
+          `insert into pipeline_runs
+            (id, project_id, name, status, started_at, duration_ms, ref, commit_label, triggered_by, workspace_id, log_text, repository_id, executed)
+           values ($1,$2,$3,'passed',$4,1,'main','abc123','test',$5,'',$6,true)`,
+          [`limit-${index}-${repo.id}`, project!.id, "build build-limit", startedAt, repo.workspaceId, repo.id],
+        );
+      }
+      await expect(enqueueBuild({ repository: repo, ref: "main", triggeredBy: "test" })).rejects.toThrow(
+        /too many builds/,
+      );
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a requested build network closed", async () => {
     const project = await getProjectByKey("LEDGER");
     const repo = await createRepository({

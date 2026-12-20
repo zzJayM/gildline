@@ -16,7 +16,7 @@ The public site describes the workshop, the way its parts fit together, and the 
 - **GitHub import:** Bring a public GitHub repository into the workshop, with its issues and pull requests. Gildline only reads from GitHub. A private repository needs a token kept on the server.
 - **Change reviews:** Open a review to read the line-by-line code change, comment on a line, approve it, ask for changes, merge it, or close it. A review can link to an issue and to the project's repository.
 - **Branch rules:** Protect a branch so direct pushes are refused, and require a set number of approvals before a review can merge into it.
-- **Builds:** Save build steps for a repository. Gildline runs those steps when you start a build or push to the default branch, then stores the status, duration, and output. A run recorded from somewhere else is labeled as not executed by Gildline.
+- **Builds:** Save build steps for a repository. Gildline runs those steps when you start a build or push to the default branch, then stores the status, duration, and output. A workshop can start 10 builds in 15 minutes, and at most 4 builds can be running at once. A run recorded from somewhere else is labeled as not executed by Gildline.
 - **Releases:** Deploy a passed build into a local test or live environment served by this Gildline server. After a deploy, Gildline compares errors and response times from before and after the release and says when the service got worse.
 - **Timeline:** Open a stored commit to see its review, build, deployment, and any later alert. A missing step is named instead of filled in.
 - **Status pages:** Publish a page built from a project's monitors. Customers can open a published page without signing in. An unpublished page stays private.

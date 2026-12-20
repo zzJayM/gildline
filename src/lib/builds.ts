@@ -7,10 +7,16 @@ import { currentWorkspaceId, runWithActor } from "./actor";
 import { actorForUser } from "./accounts";
 import { newId, sql } from "./db";
 import { getRepositoryById, repoDiskPath, resolveCommit, type Repository } from "./repos";
+import { RateLimitError } from "./rate-limit";
 import { evaluateAlerts } from "./store";
 import { InputError } from "./validate";
 
 const MAX_LOG = 200_000;
+const BUILD_WINDOW_MS = 15 * 60 * 1000;
+const BUILD_START_LIMIT = 10;
+const BUILD_RUNNING_LIMIT = 4;
+const BUILD_QUEUE_LIMIT = 8;
+const BUILD_RUNNING_GRACE_MS = 10 * 60 * 1000;
 const queue: Array<() => Promise<void>> = [];
 let running = false;
 
@@ -84,6 +90,7 @@ export async function enqueueBuild(input: {
   const startedAt = new Date().toISOString();
   const projectId = input.repository.projectId;
   if (!projectId) throw new InputError("Connect this repository to a project before building");
+  await assertBuildAllowed(input.repository.workspaceId);
   await sql(
     `insert into pipeline_runs
       (id, project_id, name, status, started_at, duration_ms, ref, commit_label, triggered_by, workspace_id, log_text, repository_id, executed)
@@ -104,6 +111,30 @@ export async function enqueueBuild(input: {
   queue.push(() => executeBuild(runId, input.repository, commit, definition, startedAt));
   void pump();
   return runId;
+}
+
+async function assertBuildAllowed(workspaceId: string): Promise<void> {
+  if (queue.length >= BUILD_QUEUE_LIMIT) {
+    throw new RateLimitError("Too many builds are waiting. Try again in a few minutes.");
+  }
+  const windowStart = new Date(Date.now() - BUILD_WINDOW_MS).toISOString();
+  const started = await sql<{ count: string | number }>(
+    `select count(*)::int as count from pipeline_runs
+     where workspace_id = $1 and executed = true and started_at >= $2`,
+    [workspaceId, windowStart],
+  );
+  if (Number(started[0]?.count ?? 0) >= BUILD_START_LIMIT) {
+    throw new RateLimitError("This workshop has started too many builds. Wait a few minutes and try again.");
+  }
+  const runningSince = new Date(Date.now() - BUILD_RUNNING_GRACE_MS).toISOString();
+  const active = await sql<{ count: string | number }>(
+    `select count(*)::int as count from pipeline_runs
+     where workspace_id = $1 and executed = true and status = 'running' and started_at >= $2`,
+    [workspaceId, runningSince],
+  );
+  if (Number(active[0]?.count ?? 0) >= BUILD_RUNNING_LIMIT) {
+    throw new RateLimitError("This workshop already has builds running. Wait for one to finish.");
+  }
 }
 
 async function pump(): Promise<void> {
