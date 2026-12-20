@@ -1,0 +1,14 @@
+{
+  "format": "gildline.plugin.v1",
+  "id": "error-watch",
+  "name": "Error watch",
+  "version": "1.0.0",
+  "adds": "A saved query that lists recent error logs for a workshop dashboard.",
+  "dashboard": {
+    "name": "Error watch",
+    "definition": {
+      "format": "gildline.dashboard.v1",
+      "panels": [{ "title": "Recent errors", "query": "logs level=error last 7d" }]
+    }
+  }
+}

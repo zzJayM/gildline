@@ -1,0 +1,14 @@
+node_modules/
+.next/
+out/
+.pglite/
+.gildline/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+next-env.d.ts
+*.tsbuildinfo
+tsconfig.tsbuildinfo

@@ -1,0 +1,10 @@
+{
+  "name": "Service health",
+  "definition": {
+    "format": "gildline.dashboard.v1",
+    "panels": [
+      { "title": "Latency", "query": "metrics latency_ms last 7d" },
+      { "title": "Errors", "query": "logs level=error last 7d" }
+    ]
+  }
+}

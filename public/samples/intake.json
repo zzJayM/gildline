@@ -1,0 +1,36 @@
+{
+  "events": [
+    {
+      "project": "HARBOR",
+      "level": "error",
+      "message": "Imported: card check timed out for booking HB-1901",
+      "source": "payment-bridge",
+      "service": "payment-bridge"
+    }
+  ],
+  "metrics": [
+    {
+      "project": "LEDGER",
+      "name": "latency_ms",
+      "value": 312,
+      "service": "ledger-api"
+    }
+  ],
+  "runs": [
+    {
+      "project": "NOTES",
+      "name": "verify-notes",
+      "status": "failed",
+      "durationMs": 54000,
+      "ref": "main",
+      "commitLabel": "cimp"
+    }
+  ],
+  "deployments": [
+    {
+      "project": "HARBOR",
+      "environment": "production",
+      "status": "passed"
+    }
+  ]
+}

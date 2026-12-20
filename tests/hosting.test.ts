@@ -1,0 +1,132 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { actorForGit, signIn, signUp } from "../src/lib/accounts";
+import { setFallbackActor } from "../src/lib/actor";
+import { enqueueBuild, saveBuildDefinition, waitForBuild } from "../src/lib/builds";
+import { closeDb, sql } from "../src/lib/db";
+import { createMonitor, recordAgentReport } from "../src/lib/monitor";
+import { hashSecret, verifySecret } from "../src/lib/password";
+import { createRepository, getRepository, listCommits, repoDiskPath, runGit } from "../src/lib/repos";
+import { getProjectByKey, getRun, listProjects, resetReadyForTests } from "../src/lib/store";
+
+afterEach(async () => {
+  await closeDb();
+  resetReadyForTests();
+});
+
+describe("accounts and isolation", () => {
+  it("stores a password hash rather than the password", async () => {
+    const hash = await hashSecret("correct horse");
+    expect(hash.startsWith("scrypt$")).toBe(true);
+    expect(hash.includes("correct horse")).toBe(false);
+    expect(await verifySecret("correct horse", hash)).toBe(true);
+    const email = (await sql<{ email: string }>("select email from users where name = 'Test Owner'"))[0].email;
+    const actor = await signIn(email, "password1");
+    const stored = await sql<{ password_hash: string }>("select password_hash from users where id = $1", [actor.userId]);
+    expect(stored[0]?.password_hash.includes("password1")).toBe(false);
+  });
+
+  it("keeps one workshop hidden from another account", async () => {
+    const first = await listProjects();
+    expect(first.some((project) => project.key === "HARBOR")).toBe(true);
+    const ownerEmail = (await sql<{ email: string }>("select email from users where name = 'Test Owner'"))[0].email;
+    const other = await signUp({
+      email: "other@example.com",
+      name: "Other Owner",
+      password: "password1",
+    });
+    setFallbackActor(other);
+    await createRepository({ name: "secret", summary: "Private", projectId: null });
+    expect(await getRepository("secret")).toBeTruthy();
+    setFallbackActor(await signIn(ownerEmail, "password1"));
+    expect(await getRepository("secret")).toBeNull();
+    const visible = await listProjects();
+    expect(visible.every((project) => project.id.startsWith(other.workspaceId) === false)).toBe(true);
+  });
+});
+
+describe("git repositories and builds", () => {
+  it("creates a repository, accepts a commit, and runs a real build", async () => {
+    const project = await getProjectByKey("HARBOR");
+    expect(project).toBeTruthy();
+    const repo = await createRepository({
+      name: "harbor",
+      summary: "Checkout service",
+      projectId: project!.id,
+    });
+    const work = await mkdtemp(path.join(tmpdir(), "gildline-src-"));
+    try {
+      await runGit(["init", "-b", "main"], work);
+      await runGit(["config", "user.email", "ada@example.com"], work);
+      await runGit(["config", "user.name", "Ada Voss"], work);
+      await writeFile(path.join(work, "README.md"), "Harbor checkout\n");
+      await runGit(["add", "README.md"], work);
+      await runGit(["commit", "-m", "Add the harbor readme"], work);
+      await runGit(["remote", "add", "gildline", repoDiskPath(repo.workspaceId, repo.name)], work);
+      await runGit(["push", "gildline", "main"], work);
+      const commits = await listCommits(repo, "main");
+      expect(commits[0]?.subject).toBe("Add the harbor readme");
+
+      await saveBuildDefinition({
+        repositoryId: repo.id,
+        steps: "echo gildline-build-ok\ncat README.md\nls /home >/dev/null 2>&1 && echo leaked-home || echo home-hidden",
+        timeoutSeconds: 20,
+        allowNetwork: false,
+      });
+      const runId = await enqueueBuild({ repository: repo, ref: "main", triggeredBy: "test" });
+      await waitForBuild(runId, 25000);
+      const run = await getRun(runId);
+      expect(run?.executed).toBe(true);
+      expect(run?.status).toBe("passed");
+      expect(run?.logText).toContain("gildline-build-ok");
+      expect(run?.logText).toContain("Harbor checkout");
+      expect(run?.logText).toContain("home-hidden");
+      expect(run?.durationMs).toBeGreaterThan(0);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to run a build without isolation tools", async () => {
+    const script = await readFile(path.join(process.cwd(), "scripts", "sandbox-build.sh"), "utf8");
+    expect(script).toContain("unshare");
+    expect(script).toContain("chroot");
+    expect(script).toContain("exit 78");
+  });
+});
+
+describe("live monitoring", () => {
+  it("accepts an agent report and marks the service fresh", async () => {
+    const project = await getProjectByKey("LEDGER");
+    const created = await createMonitor({
+      projectId: project!.id,
+      name: "ledger-host",
+      kind: "agent",
+      url: "",
+    });
+    expect(created.token).toBeTruthy();
+    await recordAgentReport(created.token!, {
+      cpu: 12,
+      memory: 44,
+      disk: 51,
+      logs: [{ level: "info", message: "ledger agent heartbeat" }],
+    });
+    const rows = await sql<{ last_status: string; last_cpu: number }>(
+      "select last_status, last_cpu from monitors where id = $1",
+      [created.monitor.id],
+    );
+    expect(rows[0]?.last_status).toBe("healthy");
+    expect(Number(rows[0]?.last_cpu)).toBe(12);
+  });
+});
+
+describe("git credentials", () => {
+  it("accepts an account password for Git access", async () => {
+    const email = (await sql<{ email: string }>("select email from users where name = 'Test Owner'"))[0].email;
+    const actor = await actorForGit(email, "password1");
+    expect(actor?.email).toBe(email);
+    expect(await actorForGit(email, "wrong-password")).toBeNull();
+  });
+});

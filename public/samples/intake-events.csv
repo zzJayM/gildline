@@ -1,0 +1,3 @@
+project,level,message,source,recordedAt
+HARBOR,warn,Imported: tax lookup slowed down,checkout-web,2026-12-20T08:00:00.000Z
+LEDGER,error,Imported: close job missed its window,ledger-api,2026-12-20T08:05:00.000Z
