@@ -3,6 +3,7 @@ import { newId, sql } from "./db";
 const WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_LIMIT = 8;
 const SIGNUP_LIMIT = 10;
+const AGENT_REPORT_LIMIT = 60;
 
 export class RateLimitError extends Error {
   status = 429;
@@ -41,6 +42,13 @@ export async function assertSignupAllowed(key: string): Promise<void> {
     throw new RateLimitError("Too many accounts were created from this connection. Wait and try again.");
   }
   await remember("signup", key);
+}
+
+export async function assertAgentReportAllowed(monitorId: string): Promise<void> {
+  if ((await recentCount("agent-report", monitorId)) >= AGENT_REPORT_LIMIT) {
+    throw new RateLimitError("This monitor has sent too many reports. Wait a few minutes and try again.");
+  }
+  await remember("agent-report", monitorId);
 }
 
 async function recentCount(kind: string, key: string): Promise<number> {

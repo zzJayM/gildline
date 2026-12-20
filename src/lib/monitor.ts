@@ -2,8 +2,13 @@ import { currentWorkspaceId, runWithActor, type Actor } from "./actor";
 import { actorForUser } from "./accounts";
 import { iso, newId, sql } from "./db";
 import { digestToken, newToken } from "./password";
+import { assertAgentReportAllowed } from "./rate-limit";
 import { evaluateAlerts } from "./store";
-import { InputError } from "./validate";
+import { EVENT_LEVELS } from "./types";
+import { InputError, requireEnum } from "./validate";
+
+const MAX_AGENT_LOGS = 100;
+const MAX_AGENT_MESSAGE = 1000;
 
 export type Monitor = {
   id: string;
@@ -106,6 +111,8 @@ export async function recordAgentReport(token: string, report: {
   ]);
   const row = rows[0];
   if (!row) throw new InputError("Monitor token is not valid");
+  const logs = readAgentLogs(report.logs);
+  await assertAgentReportAllowed(String(row.id));
   const now = new Date().toISOString();
   const cpu = clampPercent(report.cpu);
   const memory = clampPercent(report.memory);
@@ -127,11 +134,11 @@ export async function recordAgentReport(token: string, report: {
     "insert into metric_points (id, project_id, service_id, name, value, recorded_at, workspace_id) values ($1,$2,$3,'cpu',$4,$5,$6)",
     [newId(), row.project_id, row.service_id, cpu, now, row.workspace_id],
   );
-  for (const entry of report.logs ?? []) {
+  for (const entry of logs) {
     await sql(
       `insert into events (id, project_id, service_id, level, message, source, recorded_at, workspace_id)
        values ($1,$2,$3,$4,$5,'agent',$6,$7)`,
-      [newId(), row.project_id, row.service_id, entry.level || "info", entry.message, now, row.workspace_id],
+      [newId(), row.project_id, row.service_id, entry.level, entry.message, now, row.workspace_id],
     );
   }
   await withWorkspaceActor(String(row.workspace_id), () => evaluateAlerts());
@@ -180,6 +187,19 @@ export async function runHttpChecks(workspaceId?: string): Promise<void> {
   for (const workspace of workspaces) {
     await markStaleServices(workspace.workspace_id);
   }
+}
+
+function readAgentLogs(logs: Array<{ level: string; message: string }> | undefined): Array<{ level: string; message: string }> {
+  const entries = logs ?? [];
+  if (entries.length > MAX_AGENT_LOGS) {
+    throw new InputError("An agent report can include at most 100 log entries");
+  }
+  return entries.map((entry) => {
+    const level = requireEnum(entry.level || "info", EVENT_LEVELS, "Log level");
+    if (typeof entry.message !== "string") throw new InputError("Log message must be text");
+    if (entry.message.length > MAX_AGENT_MESSAGE) throw new InputError("Log message is too long");
+    return { level, message: entry.message };
+  });
 }
 
 function clampPercent(value: number): number {

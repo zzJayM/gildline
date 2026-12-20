@@ -7,6 +7,7 @@ import { setFallbackActor } from "../src/lib/actor";
 import { enqueueBuild, getBuildDefinition, saveBuildDefinition, waitForBuild } from "../src/lib/builds";
 import { closeDb, sql } from "../src/lib/db";
 import { createMonitor, recordAgentReport } from "../src/lib/monitor";
+import { recordTrace } from "../src/lib/traces";
 import { hashSecret, verifySecret } from "../src/lib/password";
 import { createRepository, getRepository, listCommits, repoDiskPath, runGit } from "../src/lib/repos";
 import { getProjectByKey, getRun, listProjects, resetReadyForTests } from "../src/lib/store";
@@ -179,6 +180,79 @@ describe("live monitoring", () => {
     );
     expect(rows[0]?.last_status).toBe("healthy");
     expect(Number(rows[0]?.last_cpu)).toBe(12);
+  });
+
+  it("rejects an oversized agent log batch, a bad log entry, and a flood of reports", async () => {
+    const project = await getProjectByKey("LEDGER");
+    const created = await createMonitor({
+      projectId: project!.id,
+      name: "ledger-limit",
+      kind: "agent",
+      url: "",
+    });
+    const token = created.token!;
+    await expect(
+      recordAgentReport(token, {
+        cpu: 1,
+        memory: 1,
+        disk: 1,
+        logs: Array.from({ length: 101 }, (_, index) => ({ level: "info", message: `line ${index}` })),
+      }),
+    ).rejects.toThrow(/at most 100 log entries/);
+    await expect(
+      recordAgentReport(token, {
+        cpu: 1,
+        memory: 1,
+        disk: 1,
+        logs: [{ level: "fatal", message: "nope" }],
+      }),
+    ).rejects.toThrow(/Log level/);
+    await expect(
+      recordAgentReport(token, {
+        cpu: 1,
+        memory: 1,
+        disk: 1,
+        logs: [{ level: "error", message: "x".repeat(1001) }],
+      }),
+    ).rejects.toThrow(/too long/);
+    const now = new Date().toISOString();
+    for (let index = 0; index < 60; index += 1) {
+      await sql("insert into auth_rate_events (id, kind, rate_key, created_at) values ($1,$2,$3,$4)", [
+        `agent-${created.monitor.id}-${index}`,
+        "agent-report",
+        created.monitor.id,
+        now,
+      ]);
+    }
+    await expect(recordAgentReport(token, { cpu: 1, memory: 1, disk: 1, logs: [] })).rejects.toThrow(/too many reports/);
+  });
+
+  it("rejects too many trace spans and an invalid span start time", async () => {
+    const startedAt = new Date().toISOString();
+    await expect(
+      recordTrace({
+        traceId: "too-many",
+        spans: Array.from({ length: 201 }, (_, index) => ({
+          spanId: String(index),
+          service: "web",
+          name: "step",
+          startedAt,
+          durationMs: 1,
+        })),
+      }),
+    ).rejects.toThrow(/at most 200 spans/);
+    await expect(
+      recordTrace({
+        traceId: "bad-start",
+        spans: [{ spanId: "1", service: "web", name: "step", startedAt: "not-a-date", durationMs: 4 }],
+      }),
+    ).rejects.toThrow(/start time/);
+    await expect(
+      recordTrace({
+        traceId: "bad-duration",
+        spans: [{ spanId: "1", service: "web", name: "step", startedAt, durationMs: -1 }],
+      }),
+    ).rejects.toThrow(/duration/);
   });
 });
 

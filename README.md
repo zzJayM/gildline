@@ -136,7 +136,7 @@ GILDLINE_AGENT_TOKEN=TOKEN \
 node scripts/gildline-agent.mjs
 ```
 
-The token is shown once when the monitor is created.
+The token is shown once when the monitor is created. Each report can include at most 100 log entries, and one monitor can send 60 reports in 15 minutes.
 
 ### Hosted sign-in
 

@@ -6,6 +6,7 @@ export async function POST(request: Request) {
   try {
     const body = (await readJsonBody(request)) as Record<string, unknown>;
     if (!Array.isArray(body.spans)) throw new InputError("Spans are required");
+    if (body.spans.length > 200) throw new InputError("A trace can include at most 200 spans");
     const trace = await recordTrace({
       traceId: requireText(body.traceId, "Trace id", 80),
       spans: body.spans.map((span) => {
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
           service: requireText(item.service, "Service", 80),
           name: requireText(item.name, "Name", 120),
           startedAt: requireText(item.startedAt, "Start", 40),
-          durationMs: Number(item.durationMs) || 0,
+          durationMs: item.durationMs === undefined || item.durationMs === null ? 0 : Number(item.durationMs),
           status: typeof item.status === "string" ? item.status : "ok",
         };
       }),

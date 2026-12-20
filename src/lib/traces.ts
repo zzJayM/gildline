@@ -2,6 +2,8 @@ import { currentWorkspaceId } from "./actor";
 import { iso, newId, sql } from "./db";
 import { InputError } from "./validate";
 
+const MAX_TRACE_SPANS = 200;
+
 export type Span = {
   spanId: string;
   parentSpanId: string | null;
@@ -34,12 +36,14 @@ export async function recordTrace(input: {
   }>;
 }): Promise<TraceSummary> {
   if (!input.traceId || input.spans.length === 0) throw new InputError("A trace needs an id and at least one span");
+  if (input.spans.length > MAX_TRACE_SPANS) throw new InputError("A trace can include at most 200 spans");
+  const spans = input.spans.map(readSpan);
   const workspaceId = await currentWorkspaceId();
-  const started = input.spans.map((span) => new Date(span.startedAt).getTime());
+  const started = spans.map((span) => new Date(span.startedAt).getTime());
   const start = Math.min(...started);
-  const end = Math.max(...input.spans.map((span) => new Date(span.startedAt).getTime() + span.durationMs));
-  const root = input.spans.find((span) => !span.parentSpanId) ?? input.spans[0];
-  const status = input.spans.some((span) => span.status === "error") ? "error" : "ok";
+  const end = Math.max(...spans.map((span) => new Date(span.startedAt).getTime() + span.durationMs));
+  const root = spans.find((span) => !span.parentSpanId) ?? spans[0];
+  const status = spans.some((span) => span.status === "error") ? "error" : "ok";
   await sql("delete from spans where workspace_id = $1 and trace_id = $2", [workspaceId, input.traceId]);
   await sql("delete from traces where workspace_id = $1 and trace_id = $2", [workspaceId, input.traceId]);
   await sql(
@@ -47,7 +51,7 @@ export async function recordTrace(input: {
      values ($1,$2,$3,$4,$5,$6,$7)`,
     [newId(), workspaceId, input.traceId, root.name, new Date(start).toISOString(), Math.max(0, end - start), status],
   );
-  for (const span of input.spans) {
+  for (const span of spans) {
     await sql(
       `insert into spans (id, workspace_id, trace_id, span_id, parent_span_id, service, name, started_at, duration_ms, status)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
@@ -71,8 +75,25 @@ export async function recordTrace(input: {
     startedAt: new Date(start).toISOString(),
     durationMs: Math.max(0, end - start),
     status,
-    spanCount: input.spans.length,
+    spanCount: spans.length,
   };
+}
+
+function readSpan(span: {
+  spanId: string;
+  parentSpanId?: string | null;
+  service: string;
+  name: string;
+  startedAt: string;
+  durationMs: number;
+  status?: string;
+}) {
+  const started = Date.parse(span.startedAt);
+  if (!Number.isFinite(started)) throw new InputError("Span start time is not valid");
+  if (!Number.isFinite(span.durationMs) || span.durationMs < 0) {
+    throw new InputError("Span duration must be zero or greater");
+  }
+  return { ...span, startedAt: new Date(started).toISOString(), durationMs: span.durationMs };
 }
 
 export async function listTraces(): Promise<TraceSummary[]> {

@@ -14,15 +14,25 @@ export async function POST(request: Request) {
       cpu: Number(body.cpu ?? 0),
       memory: Number(body.memory ?? 0),
       disk: Number(body.disk ?? 0),
-      logs: Array.isArray(body.logs)
-        ? body.logs.map((entry) => {
-            const row = entry as { level?: string; message?: string };
-            return { level: String(row.level ?? "info"), message: String(row.message ?? "") };
-          })
-        : [],
+      logs: readReportLogs(body.logs),
     });
     return Response.json({ ok: true });
   } catch (error) {
     return handleRouteError(error);
   }
+}
+
+function readReportLogs(value: unknown): Array<{ level: string; message: string }> {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new InputError("Logs must be a list");
+  return value.map((entry) => {
+    if (!entry || typeof entry !== "object") throw new InputError("Each log entry must be an object");
+    const row = entry as { level?: unknown; message?: unknown };
+    if (row.level !== undefined && typeof row.level !== "string") throw new InputError("Log level is not valid");
+    if (row.message !== undefined && typeof row.message !== "string") throw new InputError("Log message must be text");
+    return {
+      level: row.level ?? "info",
+      message: row.message ?? "",
+    };
+  });
 }
