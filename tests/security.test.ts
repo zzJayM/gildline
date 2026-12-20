@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -207,6 +207,15 @@ describe("workshop access and outbound addresses", () => {
     expect(signupClientKey(headers, true)).toBe("203.0.113.40");
     expect(signupClientKey(new Headers({ "x-forwarded-for": "198.51.100.20" }), true)).toBe("198.51.100.20");
     expect(signupClientKey(new Headers(), true)).toBe("local");
+  });
+
+  it("leaves session token checks to the page and API handlers", async () => {
+    const proxy = await readFile(path.join(process.cwd(), "src/proxy.ts"), "utf8");
+    expect(proxy).not.toContain("actorFromSessionToken");
+    expect(proxy).toContain("gildline_session");
+    const layout = await readFile(path.join(process.cwd(), "src/app/layout.tsx"), "utf8");
+    expect(layout).toContain("loadActorFromRequest");
+    expect(layout).toContain("requiresSession");
   });
 
   it("accepts only a session token that the database still recognizes", async () => {

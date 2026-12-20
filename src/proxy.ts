@@ -16,7 +16,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
   const session = request.cookies.get("gildline_session")?.value;
-  if (session && (await sessionIsValid(session))) {
+  // A present cookie is checked against the database in the page or API handler.
+  // The proxy does not open that database connection.
+  if (session) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
   if (await hostedPerson(request)) return NextResponse.next({ request: { headers: requestHeaders } });
@@ -27,15 +29,6 @@ export async function proxy(request: NextRequest) {
   url.pathname = "/sign-in";
   url.searchParams.set("next", pathname);
   return NextResponse.redirect(url);
-}
-
-async function sessionIsValid(token: string): Promise<boolean> {
-  try {
-    const { actorFromSessionToken } = await import("./lib/session");
-    return Boolean(await actorFromSessionToken(token));
-  } catch {
-    return false;
-  }
 }
 
 function crossSiteWrite(request: NextRequest, pathname: string): boolean {
