@@ -85,13 +85,25 @@ async function migratePostgres(pool: pg.Pool): Promise<void> {
   const files = (await readdir("migrations").catch(() => [])).filter((file) => file.endsWith(".sql")).sort();
   if (files.length === 0) return;
   const client = await pool.connect();
+  let locked = false;
   try {
-    await client.query("select pg_advisory_lock(7272741)");
+    if ((await pendingMigrations(client, files)).length === 0) return;
+    await client.query("set lock_timeout = '15s'");
+    for (let attempt = 1; attempt <= 8; attempt += 1) {
+      try {
+        await client.query("select pg_advisory_lock(7272741)");
+        locked = true;
+        break;
+      } catch (error) {
+        const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+        if (code !== "55P03" || attempt === 8) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+      }
+    }
     await client.query(
       "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
     );
-    const done = new Set((await client.query<{ name: string }>("select name from schema_migrations")).rows.map((row) => row.name));
-    for (const file of files.filter((name) => !done.has(name))) {
+    for (const file of await pendingMigrations(client, files)) {
       await client.query("begin");
       try {
         await client.query(await readFile(`migrations/${file}`, "utf8"));
@@ -103,9 +115,16 @@ async function migratePostgres(pool: pg.Pool): Promise<void> {
       }
     }
   } finally {
-    await client.query("select pg_advisory_unlock(7272741)").catch(() => undefined);
+    if (locked) await client.query("select pg_advisory_unlock(7272741)").catch(() => undefined);
     client.release();
   }
+}
+
+async function pendingMigrations(client: pg.PoolClient, files: string[]): Promise<string[]> {
+  const exists = await client.query<{ name: string | null }>("select to_regclass('public.schema_migrations') as name");
+  if (!exists.rows[0]?.name) return files;
+  const done = new Set((await client.query<{ name: string }>("select name from schema_migrations")).rows.map((row) => row.name));
+  return files.filter((name) => !done.has(name));
 }
 
 async function startLocal(): Promise<PGlite> {
