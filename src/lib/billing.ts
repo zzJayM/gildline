@@ -36,6 +36,19 @@ export const PAID_PLANS = [
 
 export type PaidPlanId = (typeof PAID_PLANS)[number]["id"];
 
+export function paidPlanId(value: string | null | undefined): PaidPlanId | null {
+  if (value === "monthly" || value === "annual" || value === "biennial") return value;
+  return null;
+}
+
+export function pricingPath(plan?: PaidPlanId | null): string {
+  return plan ? `/pricing?plan=${plan}` : "/pricing";
+}
+
+export function signInPathForPlan(plan: PaidPlanId): string {
+  return `/sign-in?next=${encodeURIComponent(pricingPath(plan))}`;
+}
+
 /** Public PayPal checkout identifiers. These are not secrets. */
 export const PAYPAL_CLIENT_ID_ENV = "GILDLINE_PAYPAL_CLIENT_ID";
 

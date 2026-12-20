@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
     <meta name="referrer" content="no-referrer">
-    <meta name="description" content="Gildline is a private workshop for the plan, the code, and the live service. Open the live app to start a 7-day trial.">
+    <meta name="description" content="Gildline is a private workshop for the plan, the code, and the live service. Start a 7-day trial, or subscribe with PayPal on the live app.">
     <title>Gildline</title>
     <link rel="icon" href="logo/gildline-mark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
@@ -20,29 +20,34 @@
           <small>Private workshop</small>
         </span>
       </a>
-      <nav class="site-nav" aria-label="Live app">
-        <a href="#plans">Plans</a>
-        <a href="https://gildline.apps.grok.bot/pricing">Pricing</a>
+      <input class="nav-toggle" id="nav-toggle" type="checkbox">
+      <label class="site-menu" for="nav-toggle">Menu</label>
+      <nav class="site-nav" id="menu" aria-label="Live app">
+        <a href="#capabilities">Capabilities</a>
+        <a href="#together">How it fits</a>
+        <a href="#plans">Pricing</a>
         <a href="https://gildline.apps.grok.bot/sign-in">Sign in</a>
         <a class="btn" href="https://gildline.apps.grok.bot/sign-up">Start the trial</a>
       </nav>
     </header>
+    <script src="menu.js"></script>
 
     <main id="content">
-      <section class="hero">
-        <div>
-          <p class="kicker">Private workshop</p>
+      <section class="site-hero">
+        <div class="site-hero-copy">
+          <p class="site-kicker">Private workshop</p>
           <h1>The plan, the code, and the live service stay together.</h1>
-          <p class="lede">
-            Gildline keeps the issue, the repository, the review, the build, and the health of the service on the same project.
-            This page introduces the workshop. Sign-in, the workshop itself, and checkout stay on the live app.
+          <p>
+            Gildline is a workshop for a small team. Open an account, keep the repository beside the work, and follow a
+            change through review, build, release, and the health of the service that runs it. A new workshop starts with
+            a 7-day trial and no credit card.
           </p>
-          <div class="actions">
-            <a class="btn" href="https://gildline.apps.grok.bot/sign-up">Start the 7-day trial</a>
-            <a class="btn secondary" href="https://gildline.apps.grok.bot/">Open the live app</a>
+          <div class="hero-actions">
+            <a class="btn" href="https://gildline.apps.grok.bot/sign-up">Start the trial</a>
+            <a class="btn secondary" href="#plans">See pricing</a>
           </div>
         </div>
-        <ol class="path" aria-label="A change moving through Gildline">
+        <ol class="site-path" aria-label="A change moving through Gildline">
           <li><span>Plan</span><strong>Issue on the board</strong></li>
           <li><span>Review</span><strong>Diff and approval</strong></li>
           <li><span>Build</span><strong>Stored run output</strong></li>
@@ -51,62 +56,112 @@
         </ol>
       </section>
 
-      <section class="section" id="workshop">
-        <p class="kicker">The workshop</p>
-        <h2>What stays with the work</h2>
-        <div class="cards">
+      <section class="site-section" id="capabilities">
+        <div class="site-section-head">
+          <p class="site-kicker">Capabilities</p>
+          <h2>What the workshop holds</h2>
+          <p>Each part below is already in Gildline. A new account can try them during the trial.</p>
+        </div>
+        <div class="site-capabilities">
           <article>
-            <h3>Plan</h3>
+            <h3>Plan the work</h3>
             <p>Create a project, move issues across the board, and leave notes on the work that still needs a decision.</p>
           </article>
           <article>
-            <h3>Code</h3>
-            <p>Host Git, or import a public GitHub repository. Open a review, comment on a line, and protect the branch that receives the merge.</p>
+            <h3>Bring a repository in</h3>
+            <p>Host Git, or import a public GitHub repository with its issues and pull requests. The import only reads from GitHub.</p>
           </article>
           <article>
-            <h3>Release</h3>
-            <p>Run a build, keep the output, and deploy a passed build. The release check says whether the service got worse.</p>
+            <h3>Read the change</h3>
+            <p>Open a review to see the line-by-line diff, comment on a line, and protect the branch that receives the merge.</p>
           </article>
           <article>
-            <h3>Watch</h3>
-            <p>Keep monitors, logs, and the timeline with the project. A published status page can stay open to customers.</p>
+            <h3>Build and release</h3>
+            <p>Run a build, keep the output, and deploy a passed build. After the deploy, Gildline compares the service from before and after the release.</p>
+          </article>
+          <article>
+            <h3>Follow the change</h3>
+            <p>Open a timeline for a stored commit and see its review, build, deployment, and any later alert.</p>
+          </article>
+          <article>
+            <h3>Watch the service</h3>
+            <p>Keep monitors, logs, metrics, and traces with the project. A published status page can stay open to customers.</p>
           </article>
         </div>
       </section>
 
-      <section class="section" id="plans">
-        <p class="kicker">Plans</p>
-        <h2>A flat trial, then a flat price</h2>
-        <p class="lede">The trial includes every current feature and does not ask for a credit card. After the trial, a limited free plan stays available. Paid plans are chosen on the live app. PayPal is the payment method there.</p>
-        <div class="prices">
+      <section class="site-section site-together" id="together">
+        <div class="site-section-head">
+          <p class="site-kicker">How it fits</p>
+          <h2>One change, kept on the same project</h2>
+          <p>
+            The pieces are useful on their own. They are easier to trust when the issue, the repository, the build, and
+            the later signal still point at the same work.
+          </p>
+        </div>
+        <ol class="site-steps">
+          <li>
+            <h3>Name the work</h3>
+            <p>An issue, or a pull request brought in from GitHub, sits on the project that owns it.</p>
+          </li>
+          <li>
+            <h3>Hold the code</h3>
+            <p>The repository keeps the change. A review records what was read, and a branch rule can refuse a direct push.</p>
+          </li>
+          <li>
+            <h3>Check and release</h3>
+            <p>A build stores its result. A passed build can be deployed, and the release check says whether the service got worse.</p>
+          </li>
+          <li>
+            <h3>See what followed</h3>
+            <p>The timeline lines up the stored records. A published status page shows customers whether the chosen services are working.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="site-section site-start" id="plans">
+        <div class="site-section-head">
+          <p class="site-kicker">Start</p>
+          <h2>Try the workshop, then choose a flat plan</h2>
+          <p>
+            The trial includes every current feature and does not ask for a credit card. After the trial, a limited free
+            plan stays available. PayPal checkout opens on the live app. Paid access starts only after that app confirms
+            the PayPal subscription.
+          </p>
+        </div>
+        <div class="site-prices">
           <article>
             <h3>Free trial</h3>
             <p class="price">7 days</p>
-            <p>of full access</p>
+            <p class="muted">of full access</p>
+            <p class="muted">No credit card</p>
             <a class="btn secondary" href="https://gildline.apps.grok.bot/sign-up">Create an account</a>
           </article>
           <article>
             <h3>Monthly</h3>
             <p class="price">$6.99</p>
-            <p>a month</p>
-            <a class="btn secondary" href="https://gildline.apps.grok.bot/pricing">See monthly pricing</a>
+            <p class="muted">a month</p>
+            <p class="muted">Billed monthly</p>
+            <a class="btn" href="https://gildline.apps.grok.bot/pricing?plan=monthly">Subscribe with PayPal</a>
           </article>
           <article>
             <h3>Annual</h3>
             <p class="price">$65.88</p>
-            <p>billed once a year</p>
-            <a class="btn secondary" href="https://gildline.apps.grok.bot/pricing">See annual pricing</a>
+            <p class="muted">billed once a year</p>
+            <p class="muted">$5.49 a month</p>
+            <a class="btn" href="https://gildline.apps.grok.bot/pricing?plan=annual">Subscribe with PayPal</a>
           </article>
           <article>
             <h3>2 years</h3>
             <p class="price">$119.76</p>
-            <p>paid all at once</p>
-            <a class="btn secondary" href="https://gildline.apps.grok.bot/pricing">See the 2-year plan</a>
+            <p class="muted">paid all at once</p>
+            <p class="muted">$4.99 a month</p>
+            <a class="btn" href="https://gildline.apps.grok.bot/pricing?plan=biennial">Subscribe with PayPal</a>
           </article>
           <article>
             <h3>Enterprise</h3>
             <p class="price">Contact us</p>
-            <p>No price listed</p>
+            <p class="muted">No price listed</p>
             <a class="btn secondary" href="https://gildline.apps.grok.bot/pricing">Open the inquiry</a>
           </article>
         </div>
@@ -114,13 +169,18 @@
     </main>
 
     <footer class="site-footer">
-      <p>Gildline. The workshop, sign-in, and checkout run on the live app.</p>
-      <p>
-        <a href="https://gildline.apps.grok.bot/">Live app</a>
+      <div>
+        <strong>Gildline</strong>
+        <p>A private workshop for the plan, the repository, and the service that follows.</p>
+      </div>
+      <nav>
+        <a href="#capabilities">Capabilities</a>
+        <a href="#plans">Pricing</a>
+        <a href="https://gildline.apps.grok.bot/sign-up">Create account</a>
         <a href="https://gildline.apps.grok.bot/sign-in">Sign in</a>
-        <a href="https://gildline.apps.grok.bot/pricing">Pricing</a>
         <a href="https://github.com/zzJayM/gildline">Source</a>
-      </p>
+      </nav>
+      <p class="site-license">Self-hostable. Sign-in, the workshop, and PayPal checkout run on the live app.</p>
     </footer>
   </body>
 </html>

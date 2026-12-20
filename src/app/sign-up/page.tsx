@@ -2,8 +2,18 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { AuthForm } from "@/components/AuthForm";
 import { Mark } from "@/components/Mark";
+import { safeNextPath } from "@/lib/redirect";
 
-export default function SignUpPage() {
+export default async function SignUpPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const rawNext = (await searchParams).next;
+  const next = rawNext ? safeNextPath(rawNext) : "";
+  const kept = next && next !== "/" ? `?next=${encodeURIComponent(next)}` : "";
+  const pricingHref = next.startsWith("/pricing") ? next : "/pricing";
+
   return (
     <main className="auth-page">
       <section className="auth-aside">
@@ -22,8 +32,8 @@ export default function SignUpPage() {
             <li>After the trial, a limited free plan stays available.</li>
           </ul>
           <p className="auth-links">
-            <Link href="/pricing">See pricing</Link>
-            <Link href="/sign-in">Sign in</Link>
+            <Link href={pricingHref}>See pricing</Link>
+            <Link href={`/sign-in${kept}`}>Sign in</Link>
           </p>
         </div>
       </section>

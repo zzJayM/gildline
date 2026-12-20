@@ -48,6 +48,7 @@ describe("sign-in and redirects", () => {
 
   it("keeps the post-sign-in destination on this site", () => {
     expect(safeNextPath("/pricing")).toBe("/pricing");
+    expect(safeNextPath("/pricing?plan=monthly")).toBe("/pricing?plan=monthly");
     expect(safeNextPath("https://example.com")).toBe("/");
     expect(safeNextPath("//example.com")).toBe("/");
     expect(safeNextPath("/\\example.com")).toBe("/");

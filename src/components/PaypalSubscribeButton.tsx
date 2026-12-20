@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { paypalCheckoutMessage, type PaidPlanId, type PaypalCheckoutReason } from "@/lib/billing";
+import { paypalCheckoutMessage, signInPathForPlan, type PaidPlanId, type PaypalCheckoutReason } from "@/lib/billing";
 
 let paypalSdkPromise: Promise<void> | null = null;
 let paypalSdkClientId = "";
@@ -85,7 +85,7 @@ export function PaypalSubscribeButton({
 
   if (!signedIn) {
     return (
-      <a className="btn" href="/sign-in">
+      <a className="btn" href={signInPathForPlan(planId)}>
         Sign in to subscribe
       </a>
     );

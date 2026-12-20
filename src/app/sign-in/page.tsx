@@ -2,8 +2,18 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { AuthForm } from "@/components/AuthForm";
 import { Mark } from "@/components/Mark";
+import { safeNextPath } from "@/lib/redirect";
 
-export default function SignInPage() {
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const rawNext = (await searchParams).next;
+  const next = rawNext ? safeNextPath(rawNext) : "";
+  const kept = next && next !== "/" ? `?next=${encodeURIComponent(next)}` : "";
+  const pricingHref = next.startsWith("/pricing") ? next : "/pricing";
+
   return (
     <main className="auth-page">
       <section className="auth-aside">
@@ -22,8 +32,8 @@ export default function SignInPage() {
             <li>Each account sees only the workshops it belongs to.</li>
           </ul>
           <p className="auth-links">
-            <Link href="/pricing">See pricing</Link>
-            <Link href="/sign-up">Create account</Link>
+            <Link href={pricingHref}>See pricing</Link>
+            <Link href={`/sign-up${kept}`}>Create account</Link>
           </p>
         </div>
       </section>

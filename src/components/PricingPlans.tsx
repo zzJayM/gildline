@@ -1,6 +1,6 @@
 import { EnterpriseForm } from "@/components/EnterpriseForm";
 import { PaypalSubscribeButton } from "@/components/PaypalSubscribeButton";
-import { FREE_LIMITS, PAID_PLANS, TRIAL_DAYS, type BillingStatus } from "@/lib/billing";
+import { FREE_LIMITS, PAID_PLANS, TRIAL_DAYS, type BillingStatus, type PaidPlanId } from "@/lib/billing";
 import { formatWhen } from "@/lib/format";
 import { resolvePaypalCheckout } from "@/lib/paypal";
 import { loadActorFromRequest } from "@/lib/session";
@@ -8,6 +8,7 @@ import { loadActorFromRequest } from "@/lib/session";
 export async function PricingPlans({
   status,
   inquiries,
+  selectedPlan,
 }: {
   status?: BillingStatus;
   inquiries?: Array<{
@@ -18,6 +19,7 @@ export async function PricingPlans({
     createdAt: string;
     replyAddress: string | null;
   }>;
+  selectedPlan?: PaidPlanId | null;
 }) {
   const [paypal, actor] = await Promise.all([resolvePaypalCheckout(), loadActorFromRequest()]);
 
@@ -40,6 +42,15 @@ export async function PricingPlans({
             : status.fullAccess
               ? `${status.label}. The trial includes every paid feature.`
               : "The trial has ended. This workshop is on the free plan."}
+        </p>
+      ) : null}
+
+      {selectedPlan ? (
+        <p className="banner">
+          {PAID_PLANS.find((plan) => plan.id === selectedPlan)?.name} is selected.{" "}
+          {actor
+            ? "Use the PayPal button on that plan to subscribe. Paid access starts only after the server confirms the subscription."
+            : "Sign in to continue to PayPal checkout for that plan."}
         </p>
       ) : null}
 
@@ -66,7 +77,11 @@ export async function PricingPlans({
 
       <section className="grid grid-3" style={{ marginTop: 16 }}>
         {PAID_PLANS.map((plan) => (
-          <article key={plan.id} className="card stack price-card">
+          <article
+            key={plan.id}
+            id={`plan-${plan.id}`}
+            className={selectedPlan === plan.id ? "card stack price-card selected" : "card stack price-card"}
+          >
             <h2>{plan.name}</h2>
             <p className="price">
               {plan.price} <span>{plan.cadence}</span>

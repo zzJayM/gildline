@@ -223,7 +223,7 @@ Changes should keep the workshop usable on a local machine, keep pricing and tri
 - `src/app` — pages and API routes
 - `src/lib` — workshop data, accounts, Git hosting, GitHub import, builds, deploys, release checks, timelines, status pages, scans, monitoring, metrics, alerts, import, trial status, workshop agents, and PayPal checkout configuration
 - `public/logo` — Gildline mark and wordmark
-- `docs` — static introduction for GitHub Pages. It links to the live app. Sign-in, the workshop, and checkout stay on that app.
+- `docs` — static introduction for GitHub Pages. Each paid plan links to PayPal checkout on the live app. Sign-in, the workshop, payment, and subscription checks stay on that app.
 - `examples` — ready-made dashboards and plugins in Gildline's own format
 - `migrations` — database schema
 - `scripts` — isolated build runner, branch protection hook, and the live server agent

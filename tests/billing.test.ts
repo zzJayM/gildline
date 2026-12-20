@@ -4,8 +4,11 @@ import {
   PAYPAL_PLAN_ENV,
   billingStatusFromStart,
   daysRemaining,
+  paidPlanId,
   paypalCheckoutMessage,
+  pricingPath,
   readPaypalConfig,
+  signInPathForPlan,
   trialEndsAt,
 } from "../src/lib/billing";
 import { closeDb } from "../src/lib/db";
@@ -37,6 +40,16 @@ describe("trial and PayPal configuration", () => {
       "Trial: 1 day remaining",
     );
     expect(billingStatusFromStart(started.toISOString(), new Date("2026-12-27T10:00:00.000Z")).plan).toBe("free");
+  });
+
+  it("keeps a chosen paid plan on the pricing page and through sign-in", () => {
+    expect(paidPlanId("monthly")).toBe("monthly");
+    expect(paidPlanId("annual")).toBe("annual");
+    expect(paidPlanId("biennial")).toBe("biennial");
+    expect(paidPlanId("enterprise")).toBeNull();
+    expect(paidPlanId("https://example.com")).toBeNull();
+    expect(pricingPath("annual")).toBe("/pricing?plan=annual");
+    expect(signInPathForPlan("biennial")).toBe("/sign-in?next=%2Fpricing%3Fplan%3Dbiennial");
   });
 
   it("keeps PayPal checkout inactive until the client ID, secret, and plan IDs are set", () => {

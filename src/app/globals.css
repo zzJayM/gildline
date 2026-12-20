@@ -413,6 +413,7 @@ button { cursor: pointer; }
 .price-card.stack { gap: 10px; }
 .price-card .btn, .price-card .stack:last-child { margin-top: auto; }
 .price-card .plain-list { margin-top: 4px; }
+.price-card.selected { border-color: var(--gild); box-shadow: inset 0 0 0 1px var(--gild); }
 
 .auth-page, .public-page {
   min-height: 100vh;

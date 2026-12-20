@@ -9,6 +9,8 @@ import { safeNextPath } from "@/lib/redirect";
 export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   const router = useRouter();
   const params = useSearchParams();
+  const next = params.get("next");
+  const nextQuery = next ? `?next=${encodeURIComponent(next)}` : "";
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -61,11 +63,11 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
       <p className="muted">
         {mode === "sign-up" ? (
           <>
-            Already have an account? <Link href="/sign-in">Sign in</Link>
+            Already have an account? <Link href={`/sign-in${nextQuery}`}>Sign in</Link>
           </>
         ) : (
           <>
-            Need an account? <Link href="/sign-up">Create one</Link>
+            Need an account? <Link href={`/sign-up${nextQuery}`}>Create one</Link>
           </>
         )}
       </p>
