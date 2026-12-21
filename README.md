@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">A workshop for planning software, hosting the code, and watching the services that follow.</p>
+<p align="center"><a href="https://gildline.app">Website (gildline.app)</a> · <a href="https://gildline.apps.grok.bot">Live App</a> · <a href="https://gildline.apps.grok.bot/pricing">Pricing &amp; PayPal Checkout</a></p>
 
 Gildline is a self-hostable workshop for a small team or shop. It keeps the plan for a change, the Git repository that holds it, the build that checks it, and the live health of the service that runs it.
 
@@ -168,6 +169,8 @@ Paid plans restore full access after the server confirms an active PayPal subscr
 - Monthly: **$6.99 a month**
 - Annual: **$65.88 billed once a year**, which is **$5.49 a month**
 - 2 years: **$119.76 paid all at once**, which is **$4.99 a month**
+
+Visit [gildline.app](https://gildline.app) or go straight to [Pricing and PayPal checkout](https://gildline.apps.grok.bot/pricing) to start a 7-day free trial or subscribe.
 
 Enterprise is listed as **Contact us** with no price. The inquiry form saves the request in the workshop for the owner to read. Gildline does not send email.
 
