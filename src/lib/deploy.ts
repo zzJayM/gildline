@@ -1,6 +1,8 @@
-import { cp, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { currentActor, currentWorkspaceId } from "./actor";
+import { readContainedFile } from "./contained-file";
+import { copyReleaseTree } from "./copy-tree";
 import { dataRoot } from "./data-root";
 import { newId, sql } from "./db";
 import { getRepositoryById, repoDiskPath, resolveCommit, runGit } from "./repos";
@@ -26,19 +28,18 @@ export async function deployRun(input: { runId: string; environment: string }): 
   const actor = await currentActor();
   const commit = (await resolveCommit(repo, run.commitLabel)) || run.commitLabel;
   const target = deployRoot(actor.workspaceId, run.projectKey, input.environment);
-  await mkdir(target, { recursive: true });
   const artifact = path.join(dataRoot(), "artifacts", run.id);
   let log = "";
   try {
     await stat(artifact);
-    await cp(artifact, target, { recursive: true });
+    await copyReleaseTree(artifact, target);
     log = `Copied build files from ${run.id} into ${input.environment}.\n`;
   } catch {
     const work = path.join(dataRoot(), "deploys", "checkout", run.id);
     await mkdir(path.dirname(work), { recursive: true });
     await runGit(["clone", "--no-hardlinks", repoDiskPath(repo.workspaceId, repo.name), work]);
     await runGit(["-C", work, "checkout", "--detach", commit]);
-    await cp(work, target, { recursive: true, filter: (source) => !source.split(path.sep).includes(".git") });
+    await copyReleaseTree(work, target);
     log = `Checked out ${commit} into ${input.environment} because no saved build files were found.\n`;
   }
   const files = await readdir(target);
@@ -62,12 +63,6 @@ export async function deployRun(input: { runId: string; environment: string }): 
   return { id, url };
 }
 
-function isInside(root: string, candidate: string): boolean {
-  const base = path.resolve(root);
-  const resolved = path.resolve(candidate);
-  return resolved === base || resolved.startsWith(`${base}${path.sep}`);
-}
-
 async function copyToRemoteTarget(
   localRoot: string,
   workspaceSlug: string,
@@ -79,8 +74,7 @@ async function copyToRemoteTarget(
   const destination = remoteDestination(configured, workspaceSlug, projectKey, environment);
   try {
     if (destination.kind === "file") {
-      await mkdir(destination.path, { recursive: true });
-      await cp(localRoot, destination.path, { recursive: true });
+      await copyReleaseTree(localRoot, destination.path);
       return { ok: true, log: `Copied the release to ${destination.path}.\n` };
     }
     await copyOverSsh(localRoot, destination);
@@ -160,17 +154,9 @@ function shellQuote(value: string): string {
 }
 
 export async function readDeployedFile(workspaceId: string, projectKey: string, environment: string, filePath: string): Promise<{ body: Buffer; type: string } | null> {
-  const root = deployRoot(workspaceId, projectKey, environment);
-  const resolved = path.resolve(root, filePath || "index.html");
-  if (!isInside(root, resolved)) return null;
-  try {
-    const info = await stat(resolved);
-    const target = info.isDirectory() ? path.join(resolved, "index.html") : resolved;
-    const body = await readFile(target);
-    return { body, type: contentType(target) };
-  } catch {
-    return null;
-  }
+  const file = await readContainedFile(deployRoot(workspaceId, projectKey, environment), filePath);
+  if (!file) return null;
+  return { body: file.body, type: contentType(file.file) };
 }
 
 function contentType(file: string): string {

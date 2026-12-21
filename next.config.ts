@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+const publishedSiteCsp =
+  "sandbox; default-src 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 const nextConfig: NextConfig = {
   serverExternalPackages: ["@electric-sql/pglite", "pg", "ssh2"],
   images: {
@@ -20,13 +23,11 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/pages/:path*",
-        headers: [
-          {
-            key: "Content-Security-Policy",
-            value:
-              "sandbox; default-src 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-          },
-        ],
+        headers: [{ key: "Content-Security-Policy", value: publishedSiteCsp }],
+      },
+      {
+        source: "/releases/:path*",
+        headers: [{ key: "Content-Security-Policy", value: publishedSiteCsp }],
       },
     ];
   },

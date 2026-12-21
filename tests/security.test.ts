@@ -1,24 +1,31 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "node:http";
 import { POST as addNote } from "../src/app/api/issues/[id]/notes/route";
+import { POST as gitHttp } from "../src/app/git/[workspace]/[repo]/[[...path]]/route";
 import { GET as readPublishedPage } from "../src/app/pages/[workspace]/[site]/[[...path]]/route";
+import { GET as readRelease } from "../src/app/releases/[workspace]/[project]/[environment]/[[...path]]/route";
 import { addMember, createAccessToken, ensureHostedUser, revokeAccessToken, signIn, signUp } from "../src/lib/accounts";
+import { enqueueBuild, saveBuildDefinition, waitForBuild } from "../src/lib/builds";
 import { currentActor, currentWorkspaceId, setFallbackActor } from "../src/lib/actor";
+import { copyReleaseTree } from "../src/lib/copy-tree";
+import { dataRoot } from "../src/lib/data-root";
 import { closeDb, sql } from "../src/lib/db";
+import { deployRoot, deployRun, readDeployedFile } from "../src/lib/deploy";
+import { gitBackendEnv, gitBodyDecision, MAX_GIT_BODY_BYTES } from "../src/lib/git-http";
 import { assertSafeHttpUrl, assertSlackWebhook, safeHttpFetch } from "../src/lib/outbound";
 import { assertSignupAllowed, signupClientKey } from "../src/lib/rate-limit";
 import { hashSecret, verifySecret } from "../src/lib/password";
 import { RateLimitError, resetRateLimitsForTests } from "../src/lib/rate-limit";
 import { safeNextPath } from "../src/lib/redirect";
-import { createRepository } from "../src/lib/repos";
+import { createRepository, repoDiskPath, runGit } from "../src/lib/repos";
 import { isPublicPath, requiresSession } from "../src/lib/public-paths";
 import { isInside } from "../src/lib/safe-path";
 import { actorFromSessionToken, createSession, sessionCookie } from "../src/lib/session";
 import { PUBLISHED_SITE_CSP, publishedSiteHeaders, readPublishedSite, saveSite, siteRoot } from "../src/lib/sites";
-import { resetReadyForTests, resetSampleWorkshop } from "../src/lib/store";
+import { getProjectByKey, getRun, resetReadyForTests, resetSampleWorkshop } from "../src/lib/store";
 
 afterEach(async () => {
   delete process.env.CURSOR_APP_ID;
@@ -249,6 +256,199 @@ describe("workshop access and outbound addresses", () => {
     } finally {
       process.env.GILDLINE_DATA_ROOT = previous;
     }
+  });
+});
+
+describe("release files, symlinks, and git http", () => {
+  it("serves a deployed release with the published-site sandbox policy", async () => {
+    const actor = await currentActor();
+    const root = deployRoot(actor.workspaceId, "harbor", "test");
+    await mkdir(root, { recursive: true });
+    await writeFile(path.join(root, "index.html"), "<!doctype html><h1>Release</h1><script>alert(1)</script>");
+    await writeFile(path.join(root, "mark.svg"), "<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+
+    const page = await readRelease(new Request("http://gildline.test/releases"), {
+      params: Promise.resolve({ workspace: actor.workspaceSlug, project: "harbor", environment: "test", path: ["index.html"] }),
+    });
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Release");
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect(page.headers.get("content-security-policy")).toBe(PUBLISHED_SITE_CSP);
+    expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(PUBLISHED_SITE_CSP).not.toContain("allow-scripts");
+    expect(PUBLISHED_SITE_CSP).not.toContain("allow-same-origin");
+
+    const image = await readRelease(new Request("http://gildline.test/releases"), {
+      params: Promise.resolve({ workspace: actor.workspaceSlug, project: "harbor", environment: "test", path: ["mark.svg"] }),
+    });
+    expect(image.status).toBe(200);
+    expect(image.headers.get("content-type")).toContain("image/svg+xml");
+    expect(image.headers.get("content-security-policy")).toBe(publishedSiteHeaders("image/svg+xml")["content-security-policy"]);
+
+    const config = await readFile(path.join(process.cwd(), "next.config.ts"), "utf8");
+    expect(config).toContain('source: "/releases/:path*"');
+    expect(config).toContain(PUBLISHED_SITE_CSP);
+  });
+
+  it("returns 401 when the release request has no signed-in session", async () => {
+    setFallbackActor(null);
+    const response = await readRelease(
+      new Request("http://gildline.test/releases", { headers: { cookie: "gildline_session=expired" } }),
+      { params: Promise.resolve({ workspace: "missing", project: "harbor", environment: "test", path: ["index.html"] }) },
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Sign in required" });
+  });
+
+  it("does not read a symlink from a deployment or a published site", async () => {
+    const actor = await currentActor();
+    const outside = path.join(tmpdir(), `gildline-secret-${crypto.randomUUID()}`);
+    await writeFile(outside, "secret token");
+    const root = deployRoot(actor.workspaceId, "harbor", "test");
+    await mkdir(path.join(root, "docs"), { recursive: true });
+    await writeFile(path.join(root, "index.html"), "<h1>Safe</h1>");
+    await symlink(outside, path.join(root, "leak.html"));
+    await symlink(path.join(root, "index.html"), path.join(root, "alias.html"));
+    await symlink("/etc", path.join(root, "etc"));
+    expect(await readDeployedFile(actor.workspaceId, "harbor", "test", "leak.html")).toBeNull();
+    expect(await readDeployedFile(actor.workspaceId, "harbor", "test", "alias.html")).toBeNull();
+    expect(await readDeployedFile(actor.workspaceId, "harbor", "test", "etc/passwd")).toBeNull();
+    expect(await readDeployedFile(actor.workspaceId, "harbor", "test", "../secret")).toBeNull();
+    expect((await readDeployedFile(actor.workspaceId, "harbor", "test", "index.html"))?.body.toString()).toContain("Safe");
+
+    const repo = await createRepository({ name: "symlink-site", summary: "Static pages", projectId: null });
+    const site = await saveSite({ repositoryId: repo.id, name: "symlink-site", branch: "main", folder: "" });
+    const siteDir = siteRoot(actor.workspaceId, site.name);
+    await mkdir(siteDir, { recursive: true });
+    await writeFile(path.join(siteDir, "index.html"), "<h1>Published</h1>");
+    await symlink(outside, path.join(siteDir, "leak.html"));
+    await sql("update sites set published = true where id = $1", [site.id]);
+    expect(await readPublishedSite(actor.workspaceSlug, site.name, "leak.html")).toBeNull();
+    expect((await readPublishedSite(actor.workspaceSlug, site.name, "index.html"))?.body.toString()).toContain("Published");
+    await rm(outside, { force: true });
+  });
+
+  it("copies release files without symbolic links and removes stale files", async () => {
+    const source = await mkdtemp(path.join(tmpdir(), "gildline-copy-src-"));
+    const target = await mkdtemp(path.join(tmpdir(), "gildline-copy-dst-"));
+    try {
+      await mkdir(path.join(source, "nested"), { recursive: true });
+      await writeFile(path.join(source, "index.html"), "<h1>Copied</h1>");
+      await writeFile(path.join(source, "nested", "ok.txt"), "ok");
+      await symlink("/etc/passwd", path.join(source, "escape"));
+      await symlink("/etc/passwd", path.join(source, "nested", "escape"));
+      await writeFile(path.join(target, "stale.txt"), "old");
+      await symlink("/etc/passwd", path.join(target, "old-link"));
+      await copyReleaseTree(source, target);
+      const names = await readdir(target);
+      expect(names.sort()).toEqual(["index.html", "nested"]);
+      expect(await readdir(path.join(target, "nested"))).toEqual(["ok.txt"]);
+      expect((await lstat(path.join(target, "index.html"))).isSymbolicLink()).toBe(false);
+      expect((await readFile(path.join(target, "index.html"), "utf8"))).toContain("Copied");
+    } finally {
+      await rm(source, { recursive: true, force: true });
+      await rm(target, { recursive: true, force: true });
+    }
+  });
+
+  it("drops a committed symlink when a build is saved and deployed", async () => {
+    const project = await getProjectByKey("HARBOR");
+    const repo = await createRepository({ name: "symlink-ship", summary: "Symlink deploy", projectId: project!.id });
+    const work = await mkdtemp(path.join(tmpdir(), "gildline-symlink-build-"));
+    try {
+      await runGit(["init", "-b", "main"], work);
+      await runGit(["config", "user.email", "ada@example.com"], work);
+      await runGit(["config", "user.name", "Ada Voss"], work);
+      await writeFile(path.join(work, "index.html"), "<h1>Shipped</h1>\n");
+      await symlink("/etc/passwd", path.join(work, "escape"));
+      await runGit(["add", "."], work);
+      await runGit(["commit", "-m", "Add a page and a link"], work);
+      await runGit(["remote", "add", "gildline", repoDiskPath(repo.workspaceId, repo.name)], work);
+      await runGit(["push", "gildline", "main"], work);
+      await saveBuildDefinition({ repositoryId: repo.id, steps: "test -f index.html", timeoutSeconds: 20, allowNetwork: false });
+      const runId = await enqueueBuild({ repository: repo, ref: "main", triggeredBy: "test" });
+      await waitForBuild(runId, 25000);
+      expect((await getRun(runId))?.status).toBe("passed");
+      const artifactNames = await readdir(path.join(dataRoot(), "artifacts", runId));
+      expect(artifactNames).toContain("index.html");
+      expect(artifactNames).not.toContain("escape");
+      expect(artifactNames).not.toContain(".git");
+
+      await deployRun({ runId, environment: "test" });
+      const deployed = deployRoot(repo.workspaceId, project!.key, "test");
+      expect(await readdir(deployed)).not.toContain("escape");
+      expect((await readDeployedFile(repo.workspaceId, project!.key, "test", "index.html"))?.body.toString()).toContain("Shipped");
+      await symlink("/etc/passwd", path.join(deployed, "stale-link"));
+      await writeFile(path.join(deployed, "stale.txt"), "old");
+      expect(await readDeployedFile(repo.workspaceId, project!.key, "test", "stale-link")).toBeNull();
+      await deployRun({ runId, environment: "test" });
+      const after = await readdir(deployed);
+      expect(after).not.toContain("stale-link");
+      expect(after).not.toContain("stale.txt");
+      expect(after).toContain("index.html");
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
+  it("limits a Git HTTP upload and keeps server secrets out of the git process", async () => {
+    const tooLarge = await gitHttp(
+      new Request("http://gildline.test/git/acme/app.git/git-receive-pack", {
+        method: "POST",
+        headers: { "content-length": String(MAX_GIT_BODY_BYTES + 1), "content-type": "application/x-git-receive-pack-request" },
+        body: "pack",
+      }),
+      { params: Promise.resolve({ workspace: "acme", repo: "app.git", path: ["git-receive-pack"] }) },
+    );
+    expect(tooLarge.status).toBe(413);
+
+    const traversal = await gitHttp(new Request("http://gildline.test/git/acme/app.git/info/refs"), {
+      params: Promise.resolve({ workspace: "acme", repo: "app.git", path: ["..", "secret"] }),
+    });
+    expect(traversal.status).toBe(400);
+
+    const control = await gitHttp(new Request("http://gildline.test/git/acme/app.git/info/refs"), {
+      params: Promise.resolve({ workspace: "acme", repo: "app.git", path: ["info\nrefs"] }),
+    });
+    expect(control.status).toBe(400);
+    expect(gitBodyDecision(null, MAX_GIT_BODY_BYTES + 1)).toBe("too-large");
+    expect(gitBodyDecision("nope", 1)).toBe("invalid");
+    expect(gitBodyDecision(String(MAX_GIT_BODY_BYTES), MAX_GIT_BODY_BYTES)).toBe("ok");
+
+    process.env.GILDLINE_PAYPAL_CLIENT_SECRET = "server-secret";
+    process.env.DATABASE_URL = "postgres://user:password@localhost/gildline";
+    process.env.GILDLINE_AI_API_KEY = "model-key";
+    try {
+      const env = gitBackendEnv({
+        projectRoot: "/tmp/gildline-repos",
+        pathInfo: "/workspace/app.git/info/refs",
+        method: "GET",
+        query: "service=git-upload-pack",
+        contentType: "",
+        contentLength: 0,
+        remoteUser: "ada@example.com",
+      });
+      expect(env.GIT_PROJECT_ROOT).toBe("/tmp/gildline-repos");
+      expect(env.GIT_HTTP_EXPORT_ALL).toBe("1");
+      expect(env.PATH_INFO).toBe("/workspace/app.git/info/refs");
+      expect(env.REQUEST_METHOD).toBe("GET");
+      expect(env.QUERY_STRING).toBe("service=git-upload-pack");
+      expect(env.CONTENT_LENGTH).toBe("0");
+      expect(env.REMOTE_USER).toBe("ada@example.com");
+      expect(env.PATH).toBe(process.env.PATH);
+      expect(env.GILDLINE_PAYPAL_CLIENT_SECRET).toBeUndefined();
+      expect(env.DATABASE_URL).toBeUndefined();
+      expect(env.GILDLINE_AI_API_KEY).toBeUndefined();
+      expect(Object.keys(env).every((key) => ["PATH", "HOME", "TMPDIR", "GIT_PROJECT_ROOT", "GIT_HTTP_EXPORT_ALL", "PATH_INFO", "REQUEST_METHOD", "QUERY_STRING", "CONTENT_TYPE", "CONTENT_LENGTH", "REMOTE_USER"].includes(key))).toBe(true);
+    } finally {
+      delete process.env.GILDLINE_PAYPAL_CLIENT_SECRET;
+      delete process.env.DATABASE_URL;
+      delete process.env.GILDLINE_AI_API_KEY;
+    }
+
+    const source = await readFile(path.join(process.cwd(), "src/app/git/[workspace]/[repo]/[[...path]]/route.ts"), "utf8");
+    expect(source).not.toContain("...process.env");
+    expect(source).toContain("gitBackendEnv");
   });
 });
 

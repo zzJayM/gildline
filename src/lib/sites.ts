@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { currentWorkspaceId } from "./actor";
+import { readContainedFile } from "./contained-file";
 import { dataRoot } from "./data-root";
 import { iso, newId, sql } from "./db";
 import { getRepositoryById, repoDiskPath, runGit } from "./repos";
@@ -97,17 +98,9 @@ export async function readPublishedSite(slug: string, name: string, filePath: st
     [workspaces[0].id, name],
   );
   if (!sites[0]?.published) return null;
-  const root = siteRoot(workspaces[0].id, name);
-  const resolved = path.resolve(root, filePath || "index.html");
-  if (!isInside(root, resolved)) return null;
-  try {
-    const info = await stat(resolved);
-    const target = info.isDirectory() ? path.join(resolved, "index.html") : resolved;
-    const body = await readFile(target);
-    return { body, type: siteContentType(target) };
-  } catch {
-    return null;
-  }
+  const file = await readContainedFile(siteRoot(workspaces[0].id, name), filePath);
+  if (!file) return null;
+  return { body: file.body, type: siteContentType(file.file) };
 }
 
 export async function publishedFileCount(workspaceId: string, name: string): Promise<number> {

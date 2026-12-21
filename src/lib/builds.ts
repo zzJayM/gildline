@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { copyReleaseTree } from "./copy-tree";
 import { dataRoot } from "./data-root";
 import { currentWorkspaceId, runWithActor } from "./actor";
 import { actorForUser } from "./accounts";
@@ -165,8 +166,7 @@ async function executeBuild(
     const status = result.code === 0 ? "passed" : "failed";
     if (status === "passed") {
       const artifact = path.join(dataRoot(), "artifacts", runId);
-      await mkdir(artifact, { recursive: true });
-      await cp(work, artifact, { recursive: true, filter: (source) => !source.split(path.sep).includes(".git") });
+      await copyReleaseTree(work, artifact);
       log += "Saved the build files for a later deploy.\n";
     }
     await finishRun(runId, status, startedAt, log);
