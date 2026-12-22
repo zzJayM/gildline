@@ -58,7 +58,7 @@ export async function saveBuildDefinition(input: {
   const steps = input.steps.trim();
   if (!steps) throw new InputError("Add at least one build step");
   const timeoutSeconds = Math.min(300, Math.max(10, Math.round(input.timeoutSeconds || 60)));
-  // Builds run in a private network namespace. A saved request cannot open the host network.
+  // Builds run without the host network or the host filesystem. A saved request cannot open either.
   const allowNetwork = false;
   const existing = await getBuildDefinition(repo.id);
   const now = new Date().toISOString();

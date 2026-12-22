@@ -58,6 +58,7 @@ describe("git repositories and builds", () => {
       projectId: project!.id,
     });
     const work = await mkdtemp(path.join(tmpdir(), "gildline-src-"));
+    const secret = path.join(tmpdir(), `gildline-secret-${crypto.randomUUID()}`);
     try {
       await runGit(["init", "-b", "main"], work);
       await runGit(["config", "user.email", "ada@example.com"], work);
@@ -70,9 +71,17 @@ describe("git repositories and builds", () => {
       const commits = await listCommits(repo, "main");
       expect(commits[0]?.subject).toBe("Add the harbor readme");
 
+      await writeFile(secret, "host-secret-marker\n");
       await saveBuildDefinition({
         repositoryId: repo.id,
-        steps: "echo gildline-build-ok\ncat README.md\nls /home >/dev/null 2>&1 && echo leaked-home || echo home-hidden",
+        steps: [
+          "echo gildline-build-ok",
+          "cat README.md",
+          "ls /home >/dev/null 2>&1 && echo leaked-home || echo home-hidden",
+          `cat ${secret} >/dev/null 2>&1 && echo leaked-secret || echo secret-hidden`,
+          "mkdir -p /tmp/x && chroot /tmp/x /bin/sh -c 'echo ESCAPED' && echo chroot-ok || echo chroot-blocked",
+          "mkdir -p /tmp/m && mount -t tmpfs none /tmp/m && echo mounted || echo mount-blocked",
+        ].join("\n"),
         timeoutSeconds: 20,
         allowNetwork: false,
       });
@@ -84,17 +93,25 @@ describe("git repositories and builds", () => {
       expect(run?.logText).toContain("gildline-build-ok");
       expect(run?.logText).toContain("Harbor checkout");
       expect(run?.logText).toContain("home-hidden");
+      expect(run?.logText).toContain("secret-hidden");
+      expect(run?.logText).toContain("chroot-blocked");
+      expect(run?.logText).toContain("mount-blocked");
+      expect(run?.logText).not.toContain("host-secret-marker");
+      expect(run?.logText).not.toContain("ESCAPED");
       expect(run?.durationMs).toBeGreaterThan(0);
     } finally {
       await rm(work, { recursive: true, force: true });
+      await rm(secret, { force: true });
     }
   });
 
   it("refuses to run a build without isolation tools", async () => {
     const script = await readFile(path.join(process.cwd(), "scripts", "sandbox-build.sh"), "utf8");
     expect(script).toContain("unshare");
-    expect(script).toContain("chroot");
+    expect(script).toContain("pivot_root");
     expect(script).toContain("--net");
+    expect(script).toContain("setpriv");
+    expect(script).toContain("--no-new-privs");
     expect(script).not.toContain("NET_ARGS");
     expect(script).toContain("exit 78");
   });
