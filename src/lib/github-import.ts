@@ -17,6 +17,7 @@ export type GithubRepoInfo = {
   description: string;
   defaultBranch: string;
   private: boolean;
+  visibility?: string;
   htmlUrl: string;
 };
 
@@ -68,19 +69,30 @@ export function parseGithubRepository(input: string): { owner: string; name: str
   return { owner, name, sourceUrl: `https://github.com/${owner}/${name}` };
 }
 
-function serverToken(): string {
-  return process.env.GILDLINE_GITHUB_TOKEN?.trim() ?? "";
-}
-
 function githubHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
+  return {
     Accept: "application/vnd.github+json",
     "User-Agent": "Gildline",
     "X-GitHub-Api-Version": "2022-11-28",
   };
-  const token = serverToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
+}
+
+function publicCloneEnv(): Record<string, string> {
+  const env: Record<string, string> = {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "credential.helper",
+    GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "http.extraHeader",
+    GIT_CONFIG_VALUE_1: "",
+  };
+  for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"] as const) {
+    const value = process.env[key];
+    if (value) env[key] = value;
+  }
+  return env;
 }
 
 async function githubJson(pathname: string): Promise<unknown> {
@@ -94,11 +106,7 @@ async function githubJson(pathname: string): Promise<unknown> {
     throw new InputError("That repository could not be read. It may be private, missing, or mistyped.");
   }
   if (response.status === 401 || response.status === 403) {
-    throw new InputError(
-      serverToken()
-        ? "GitHub refused the request. The server token could not read that repository."
-        : "That repository could not be read. A private repository needs a token kept on the server.",
-    );
+    throw new InputError("That repository could not be read. Only a public GitHub repository can be imported.");
   }
   if (!response.ok) {
     throw new InputError("GitHub could not be read just now. Nothing was imported.");
@@ -121,7 +129,8 @@ export const liveGithubReader: GithubReader = {
       name: repoName,
       description: String(row.description ?? ""),
       defaultBranch: String(row.default_branch ?? "main"),
-      private: row.private === true,
+      private: row.private === true || (typeof row.visibility === "string" && row.visibility !== "public"),
+      visibility: typeof row.visibility === "string" ? row.visibility : undefined,
       htmlUrl: String(row.html_url ?? `https://github.com/${owner}/${name}`),
     };
   },
@@ -160,15 +169,21 @@ export const liveGithubReader: GithubReader = {
     });
   },
   async clone(owner, name, destination) {
-    const token = serverToken();
-    const env = { ...process.env };
-    if (token) {
-      env.GIT_CONFIG_COUNT = "1";
-      env.GIT_CONFIG_KEY_0 = "http.extraHeader";
-      env.GIT_CONFIG_VALUE_0 = `Authorization: Bearer ${token}`;
-    }
     try {
-      await runGit(["clone", "--bare", `https://github.com/${owner}/${name}.git`, destination], undefined, env);
+      await runGit(
+        [
+          "-c",
+          "credential.helper=",
+          "-c",
+          "http.extraHeader=",
+          "clone",
+          "--bare",
+          `https://github.com/${owner}/${name}.git`,
+          destination,
+        ],
+        undefined,
+        publicCloneEnv() as NodeJS.ProcessEnv,
+      );
     } catch {
       throw new InputError("The repository files could not be copied. Check the address and try again.");
     }
@@ -206,6 +221,9 @@ export async function importGithubRepository(
   const parsed = parseGithubRepository(input);
   const actor = await currentActor();
   const info = await reader.getRepo(parsed.owner, parsed.name);
+  if (info.private || (info.visibility !== undefined && info.visibility !== "public")) {
+    throw new InputError("Private repositories cannot be imported. Enter a public GitHub repository.");
+  }
   const repoName = localRepoName(info.name);
   if (await getRepository(repoName)) {
     throw new InputError("A repository with that name is already in this workshop");

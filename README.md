@@ -14,7 +14,7 @@ The public site describes the workshop, the way its parts fit together, and the 
 
 - **Projects and boards:** Create a project, then move issues across Backlog, In progress, Review, and Done. Open an issue to edit it and leave notes.
 - **Git repositories:** Create a repository in Gildline, clone it over HTTP or SSH, and browse files, branches, and commits in the app. Connect a repository to a project when you want builds and reviews to point at the same code.
-- **GitHub import:** Bring a public GitHub repository into the workshop, with its issues and pull requests. Gildline only reads from GitHub. A private repository needs a token kept on the server.
+- **GitHub import:** Bring a public GitHub repository into the workshop, with its issues and pull requests. Gildline only reads from GitHub. A private repository is refused.
 - **Change reviews:** Open a review to read the line-by-line code change, comment on a line, approve it, ask for changes, merge it, or close it. A review can link to an issue and to the project's repository.
 - **Branch rules:** Protect a branch so direct pushes are refused, and require a set number of approvals before a review can merge into it.
 - **Builds:** Save build steps for a repository. Gildline runs those steps when you start a build or push to the default branch, then stores the status, duration, and output. A workshop can start 10 builds in 15 minutes, and at most 4 builds can be running at once. A run recorded from somewhere else is labeled as not executed by Gildline.
@@ -85,7 +85,7 @@ SSH accepts the account password or a public key saved on the Members page.
 
 On Repositories, enter a public GitHub address such as `https://github.com/owner/repository`. Gildline copies the Git history and brings in recent issues and pull requests as workshop issues and reviews. The import only reads from GitHub. It does not create a GitHub account or change anything there. If the repository cannot be read, the page says so and stores nothing from that attempt.
 
-A private repository can be imported only when the server has `GILDLINE_GITHUB_TOKEN`. The token stays on the server. It is not shown in the browser and it is not saved in this repository. Imported issues and reviews stay in the workshop that imported them.
+Only a public repository can be imported. A private repository is refused, and nothing from that attempt is stored. Imported issues and reviews stay in the workshop that imported them.
 
 ### Timeline, release checks, and status pages
 

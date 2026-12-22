@@ -33,7 +33,7 @@ export function GithubImportForm() {
       <h2>Import from GitHub</h2>
       <p className="muted">
         Copy a public repository, its issues, and its pull requests into this workshop. Gildline only reads from GitHub.
-        A private repository needs a token kept on the server.
+        Private repositories are not imported.
       </p>
       <label className="field">
         <span>Repository address</span>

@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { actorForUser, addMember, signIn, signUp } from "../src/lib/accounts";
 import { currentActor, setFallbackActor } from "../src/lib/actor";
@@ -93,6 +94,49 @@ describe("GitHub import", () => {
     setFallbackActor(await signIn(ownerEmail, "password1"));
     const visible = await listIssues(project!.id);
     expect(visible.some((issue) => issue.title === "Hold drops too soon")).toBe(true);
+  });
+
+  it("refuses a private repository and does not copy it", async () => {
+    let cloned = false;
+    const privateReader: GithubReader = {
+      ...reader(),
+      async getRepo(owner, name) {
+        return { ...(await reader().getRepo(owner, name)), private: true, description: "A private checkout" };
+      },
+      async clone() {
+        cloned = true;
+      },
+    };
+    await expect(importGithubRepository("harbor/secret", privateReader)).rejects.toThrow(
+      /Private repositories cannot be imported/,
+    );
+    expect(cloned).toBe(false);
+    const stored = await sql<{ id: string }>("select id from repositories where name = 'secret'");
+    expect(stored).toHaveLength(0);
+  });
+
+  it("refuses a repository that is not public", async () => {
+    let cloned = false;
+    const internalReader: GithubReader = {
+      ...reader(),
+      async getRepo(owner, name) {
+        return { ...(await reader().getRepo(owner, name)), private: false, visibility: "internal" };
+      },
+      async clone() {
+        cloned = true;
+      },
+    };
+    await expect(importGithubRepository("harbor/internal", internalReader)).rejects.toThrow(
+      /Private repositories cannot be imported/,
+    );
+    expect(cloned).toBe(false);
+  });
+
+  it("reads public GitHub repositories without a server token", async () => {
+    const source = await readFile(path.join(process.cwd(), "src/lib/github-import.ts"), "utf8");
+    expect(source).not.toContain("GILDLINE_GITHUB_TOKEN");
+    expect(source).not.toContain("Authorization");
+    expect(source).toContain("Private repositories cannot be imported");
   });
 
   it("reports a repository that cannot be read", async () => {
