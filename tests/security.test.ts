@@ -15,7 +15,10 @@ import { dataRoot } from "../src/lib/data-root";
 import { closeDb, sql } from "../src/lib/db";
 import { deployRoot, deployRun, readDeployedFile } from "../src/lib/deploy";
 import { gitBackendEnv, gitBodyDecision, MAX_GIT_BODY_BYTES } from "../src/lib/git-http";
-import { assertSafeHttpUrl, assertSlackWebhook, safeHttpFetch } from "../src/lib/outbound";
+import { assertSafeHttpUrl, assertSlackWebhook, blockedAddress, MAX_OUTBOUND_BODY_BYTES, safeHttpFetch } from "../src/lib/outbound";
+import { publicKeySignatureValid, sshGitEnv, sshPublicKeyAuth, startSshGitServer } from "../src/lib/ssh-git";
+import { addSshKey } from "../src/lib/ssh-keys";
+import { Client, utils } from "ssh2";
 import { assertSignupAllowed, signupClientKey } from "../src/lib/rate-limit";
 import { hashSecret, verifySecret } from "../src/lib/password";
 import { RateLimitError, resetRateLimitsForTests } from "../src/lib/rate-limit";
@@ -138,8 +141,41 @@ describe("workshop access and outbound addresses", () => {
     process.env.CURSOR_APP_ID = "published-app";
     await expect(assertSafeHttpUrl("http://127.0.0.1:9/health", "HTTP check")).rejects.toThrow(/private or local/);
     await expect(assertSafeHttpUrl("http://10.0.0.8/health", "HTTP check")).rejects.toThrow(/private or local/);
+    await expect(assertSafeHttpUrl("http://100.64.0.1/health", "HTTP check")).rejects.toThrow(/private or local/);
+    expect(blockedAddress("100.64.0.1")).toBe(true);
     expect(() => assertSlackWebhook("https://example.com/hook")).toThrow(/Slack/);
     expect(() => assertSlackWebhook("https://hooks.slack.com/services/T000/B000/TEST")).not.toThrow();
+  });
+
+  it("rejects IPv4-mapped IPv6 metadata and private addresses", async () => {
+    expect(new URL("http://[::ffff:169.254.169.254]/").hostname).toBe("[::ffff:a9fe:a9fe]");
+    expect(blockedAddress("::ffff:a9fe:a9fe")).toBe(true);
+    expect(blockedAddress("::ffff:169.254.169.254")).toBe(true);
+    expect(blockedAddress("0:0:0:0:0:ffff:a9fe:a9fe")).toBe(true);
+    await expect(assertSafeHttpUrl("http://[::ffff:169.254.169.254]/", "HTTP check")).rejects.toThrow(/private or local/);
+
+    process.env.CURSOR_APP_ID = "published-app";
+    expect(blockedAddress("::ffff:7f00:1")).toBe(true);
+    expect(blockedAddress("::ffff:a00:1")).toBe(true);
+    expect(blockedAddress("::7f00:1")).toBe(true);
+    await expect(assertSafeHttpUrl("http://[::ffff:127.0.0.1]/", "HTTP check")).rejects.toThrow(/private or local/);
+    await expect(assertSafeHttpUrl("http://[::ffff:10.0.0.1]/", "HTTP check")).rejects.toThrow(/private or local/);
+    await expect(assertSafeHttpUrl("http://100.64.0.1/health", "HTTP check")).rejects.toThrow(/private or local/);
+  });
+
+  it("stops an outbound response that is larger than the buffer limit", async () => {
+    const server = createServer((_request, response) => {
+      response.statusCode = 200;
+      response.end(Buffer.alloc(MAX_OUTBOUND_BODY_BYTES + 1, 97));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not start");
+    try {
+      await expect(safeHttpFetch(`http://127.0.0.1:${address.port}/large`, "HTTP check")).rejects.toThrow(/too large/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("reads a local HTTP check through the address that was already resolved", async () => {
@@ -450,7 +486,79 @@ describe("release files, symlinks, and git http", () => {
     expect(source).not.toContain("...process.env");
     expect(source).toContain("gitBackendEnv");
   });
+
+  it("verifies SSH public-key signatures and keeps server secrets out of the git process", async () => {
+    const pair = utils.generateKeyPairSync("ed25519");
+    const privateKey = utils.parseKey(pair.private);
+    const publicKey = utils.parseKey(pair.public);
+    if (privateKey instanceof Error || publicKey instanceof Error) throw new Error("Could not parse the test SSH key");
+    const blob = Buffer.from("gildline-ssh-auth");
+    const signature = privateKey.sign(blob);
+    const keyData = publicKey.getPublicSSH();
+
+    expect(publicKeySignatureValid(keyData, signature, blob)).toBe(true);
+    expect(publicKeySignatureValid(keyData, Buffer.alloc(signature.length), blob)).toBe(false);
+    expect(sshPublicKeyAuth({ knownUser: "user-1", keyData })).toEqual({ accept: true, userId: "" });
+    expect(sshPublicKeyAuth({ knownUser: "user-1", keyData, signature: Buffer.alloc(signature.length), blob })).toEqual({
+      accept: false,
+      userId: "",
+    });
+    expect(sshPublicKeyAuth({ knownUser: "user-1", keyData, signature, blob })).toEqual({ accept: true, userId: "user-1" });
+    expect(sshPublicKeyAuth({ knownUser: null, keyData, signature, blob })).toEqual({ accept: false, userId: "" });
+
+    const actor = await currentActor();
+    await addSshKey(actor.userId, "security", pair.public);
+    const port = await startSshGitServer(0);
+    await expect(sshReady(port, pair.private)).resolves.toBe(true);
+    const other = utils.generateKeyPairSync("ed25519");
+    await expect(sshReady(port, other.private)).resolves.toBe(false);
+
+    process.env.GILDLINE_PAYPAL_CLIENT_SECRET = "server-secret";
+    process.env.DATABASE_URL = "postgres://user:password@localhost/gildline";
+    process.env.GILDLINE_AI_API_KEY = "model-key";
+    try {
+      const env = sshGitEnv();
+      expect(env.GILDLINE_PROTECTED_WRITE).toBe("");
+      expect(env.PATH).toBe(process.env.PATH);
+      expect(env.GILDLINE_PAYPAL_CLIENT_SECRET).toBeUndefined();
+      expect(env.DATABASE_URL).toBeUndefined();
+      expect(env.GILDLINE_AI_API_KEY).toBeUndefined();
+      expect(Object.keys(env).every((key) => ["PATH", "HOME", "TMPDIR", "GILDLINE_PROTECTED_WRITE"].includes(key))).toBe(true);
+    } finally {
+      delete process.env.GILDLINE_PAYPAL_CLIENT_SECRET;
+      delete process.env.DATABASE_URL;
+      delete process.env.GILDLINE_AI_API_KEY;
+    }
+
+    const source = await readFile(path.join(process.cwd(), "src/lib/ssh-git.ts"), "utf8");
+    expect(source).toContain("publicKeySignatureValid");
+    expect(source).toContain("sshGitEnv");
+    expect(source).not.toContain("...process.env");
+  });
 });
+
+function sshReady(port: number, key: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const client = new Client();
+    const finish = (ok: boolean) => {
+      client.end();
+      resolve(ok);
+    };
+    client.on("ready", () => finish(true));
+    client.on("error", () => finish(false));
+    try {
+      client.connect({
+        host: "127.0.0.1",
+        port,
+        username: "git",
+        privateKey: key,
+        readyTimeout: 5000,
+      });
+    } catch {
+      finish(false);
+    }
+  });
+}
 
 async function legacyHash(secret: string): Promise<string> {
   const { randomBytes, scrypt } = await import("node:crypto");

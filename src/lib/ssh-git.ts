@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { Server } from "ssh2";
+import { Server, utils } from "ssh2";
 import { actorForGit, actorForUser, findWorkspaceBySlug, userBelongsToWorkspace } from "./accounts";
 import { runWithActor } from "./actor";
 import { dataRoot } from "./data-root";
@@ -35,8 +35,15 @@ export async function startSshGitServer(port = sshPort()): Promise<number> {
           }
           if (ctx.method === "publickey") {
             const found = await userForPublicKey(ctx.key.data);
-            if (!found) return ctx.reject();
-            userId = found;
+            const decision = sshPublicKeyAuth({
+              knownUser: found,
+              keyData: ctx.key.data,
+              signature: ctx.signature,
+              blob: ctx.blob,
+              hashAlgo: ctx.hashAlgo,
+            });
+            if (!decision.accept) return ctx.reject();
+            if (decision.userId) userId = decision.userId;
             ctx.accept();
             return;
           }
@@ -97,7 +104,7 @@ async function handleExec(userId: string, command: string, stream: NodeJS.ReadWr
     await installRepoGuards(repo);
     const child = spawn(match[1], [repoDiskPath(repo.workspaceId, repo.name)], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, GILDLINE_PROTECTED_WRITE: "" },
+      env: sshGitEnv() as NodeJS.ProcessEnv,
     });
     stream.on("data", (chunk) => {
       child.stdin.write(chunk);
@@ -117,6 +124,45 @@ async function handleExec(userId: string, command: string, stream: NodeJS.ReadWr
       stream.end();
     });
   });
+}
+
+export function sshGitEnv(): Record<string, string> {
+  const env: Record<string, string> = { GILDLINE_PROTECTED_WRITE: "" };
+  for (const key of ["PATH", "HOME", "TMPDIR"] as const) {
+    const value = process.env[key];
+    if (value) env[key] = value;
+  }
+  return env;
+}
+
+export function publicKeySignatureValid(
+  keyData: Buffer,
+  signature: Buffer,
+  blob: Buffer,
+  hashAlgo?: string,
+): boolean {
+  const parsed = utils.parseKey(keyData);
+  if (parsed instanceof Error) return false;
+  try {
+    return parsed.verify(blob, signature, hashAlgo);
+  } catch {
+    return false;
+  }
+}
+
+export function sshPublicKeyAuth(input: {
+  knownUser: string | null;
+  keyData: Buffer;
+  signature?: Buffer;
+  blob?: Buffer;
+  hashAlgo?: string;
+}): { accept: boolean; userId: string } {
+  if (!input.knownUser) return { accept: false, userId: "" };
+  if (!input.signature) return { accept: true, userId: "" };
+  if (!input.blob || !publicKeySignatureValid(input.keyData, input.signature, input.blob, input.hashAlgo)) {
+    return { accept: false, userId: "" };
+  }
+  return { accept: true, userId: input.knownUser };
 }
 
 async function hostKey(): Promise<Buffer> {
