@@ -6,6 +6,7 @@ import { BuildForm } from "@/components/RepoForms";
 import { currentActor } from "@/lib/actor";
 import { getBuildDefinition } from "@/lib/builds";
 import { listBranchRules } from "@/lib/protect";
+import { assertGitRef, assertRepoPath } from "@/lib/git-ref";
 import { getRepository, listBranches, listCommits, listTree, objectKind, readBlob } from "@/lib/repos";
 import { latestScan } from "@/lib/scan";
 import { sshPort } from "@/lib/ssh-git";
@@ -28,8 +29,14 @@ export default async function RepoDetailPage({
   const proto = headerList.get("x-forwarded-proto") || "http";
   const cloneUrl = `${proto}://${host}/git/${actor.workspaceSlug}/${repo.name}.git`;
   const branches = await listBranches(repo);
-  const ref = query.ref || (branches.includes(repo.defaultBranch) ? repo.defaultBranch : branches[0]) || repo.defaultBranch;
-  const treePath = query.path ?? "";
+  let ref = query.ref || (branches.includes(repo.defaultBranch) ? repo.defaultBranch : branches[0]) || repo.defaultBranch;
+  let treePath = query.path ?? "";
+  try {
+    ref = assertGitRef(ref);
+    treePath = assertRepoPath(treePath);
+  } catch {
+    notFound();
+  }
   const kind = treePath && branches.length ? await objectKind(repo, ref, treePath) : treePath ? null : "tree";
   const [commits, entries, definition, projects, rules, scan] = await Promise.all([
     listCommits(repo, branches.length ? ref : "HEAD"),

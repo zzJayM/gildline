@@ -2,6 +2,7 @@ import { chmod, copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { currentWorkspaceId } from "./actor";
 import { newId, sql } from "./db";
+import { assertGitBranch, assertGitRef } from "./git-ref";
 import { getRepositoryById, repoDiskPath, runGit, type Repository } from "./repos";
 import { InputError } from "./validate";
 
@@ -39,8 +40,7 @@ export async function saveBranchRule(input: {
 }): Promise<BranchRule> {
   const repo = await getRepositoryById(input.repositoryId);
   if (!repo) throw new InputError("Repository not found");
-  const branch = input.branch.trim();
-  if (!/^[A-Za-z0-9._/-]{1,80}$/.test(branch)) throw new InputError("Branch name is not valid");
+  const branch = assertGitBranch(input.branch);
   const requiredApprovals = Math.min(10, Math.max(0, Math.round(input.requiredApprovals)));
   const existing = await getBranchRule(repo.id, branch);
   const id = existing?.id ?? newId();
@@ -78,9 +78,11 @@ export async function writeProtectionFile(repo: Repository): Promise<void> {
 }
 
 export async function mergeBranch(repo: Repository, source: string, target: string): Promise<string> {
+  const sourceRef = assertGitRef(source, "Source");
+  const targetBranch = assertGitBranch(target, "Target");
   const disk = repoDiskPath(repo.workspaceId, repo.name);
-  const sourceSha = (await runGit(["--git-dir", disk, "rev-parse", source])).trim();
-  const targetSha = (await runGit(["--git-dir", disk, "rev-parse", target])).trim();
+  const sourceSha = (await runGit(["--git-dir", disk, "rev-parse", "--verify", "--end-of-options", sourceRef])).trim();
+  const targetSha = (await runGit(["--git-dir", disk, "rev-parse", "--verify", "--end-of-options", targetBranch])).trim();
   if (sourceSha === targetSha) return targetSha;
   const merged = (
     await runGit(["--git-dir", disk, "merge-tree", "--write-tree", targetSha, sourceSha]).catch((error: unknown) => {
@@ -107,10 +109,10 @@ export async function mergeBranch(repo: Repository, source: string, target: stri
       "-p",
       sourceSha,
       "-m",
-      `Merge ${source} into ${target}`,
+      `Merge ${sourceRef} into ${targetBranch}`,
     ])
   ).trim();
-  await runGit(["--git-dir", disk, "update-ref", `refs/heads/${target}`, commit, targetSha]);
+  await runGit(["--git-dir", disk, "update-ref", "--end-of-options", `refs/heads/${targetBranch}`, commit, targetSha]);
   return commit;
 }
 

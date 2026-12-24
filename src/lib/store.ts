@@ -10,6 +10,7 @@ import { bool, closeDb, execSql, iso, newId, num, sql } from "./db";
 import { joinLabels, splitLabels } from "./format";
 import type { ImportPayload } from "./import";
 import { median, runSuccessStamps, seriesFromBuckets, successRate } from "./metrics";
+import { assertGitRef } from "./git-ref";
 import { routeId } from "./route-id";
 import { clearWorkshop, seedSampleWorkshop } from "./seed";
 import { rangeStart } from "./time";
@@ -402,6 +403,8 @@ export async function createReview(input: {
   issueId: string | null;
 }): Promise<Review> {
   await ready();
+  const sourceRef = assertGitRef(input.sourceRef, "Source");
+  const targetRef = assertGitRef(input.targetRef, "Target");
   const next = await sql<{ next: number }>(
     "select coalesce(max(number), 0) + 1 as next from reviews where project_id = $1",
     [input.projectId],
@@ -425,8 +428,8 @@ export async function createReview(input: {
       input.summary,
       input.authorId,
       input.reviewerId,
-      input.sourceRef,
-      input.targetRef,
+      sourceRef,
+      targetRef,
       input.issueId,
       now,
       now,

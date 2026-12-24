@@ -5,6 +5,7 @@ import { readContainedFile } from "./contained-file";
 import { copyReleaseTree } from "./copy-tree";
 import { dataRoot } from "./data-root";
 import { newId, sql } from "./db";
+import { assertGitRef } from "./git-ref";
 import { getRepositoryById, repoDiskPath, resolveCommit, runGit } from "./repos";
 import { getRun } from "./store";
 import { InputError } from "./validate";
@@ -26,7 +27,9 @@ export async function deployRun(input: { runId: string; environment: string }): 
   const repo = await getRepositoryById(run.repositoryId);
   if (!repo) throw new InputError("Repository not found");
   const actor = await currentActor();
-  const commit = (await resolveCommit(repo, run.commitLabel)) || run.commitLabel;
+  const commitLabel = assertGitRef(run.commitLabel, "Commit");
+  const commit = await resolveCommit(repo, commitLabel);
+  if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) throw new InputError("The build commit is not valid");
   const target = deployRoot(actor.workspaceId, run.projectKey, input.environment);
   const artifact = path.join(dataRoot(), "artifacts", run.id);
   let log = "";

@@ -4,6 +4,7 @@ import { currentActor } from "./actor";
 import { dataRoot } from "./data-root";
 import { newId, sql } from "./db";
 import { installRepoGuards } from "./protect";
+import { assertGitRef } from "./git-ref";
 import { getRepository, repoDiskPath, runGit } from "./repos";
 import { createIssue, createProject, createReview, getProjectByKey, updateReviewStatus } from "./store";
 import { InputError } from "./validate";
@@ -209,6 +210,14 @@ async function unusedProjectKey(base: string): Promise<string> {
   throw new InputError("Could not find a free project key for this import");
 }
 
+function importedRef(value: string, fallback: string): string {
+  try {
+    return assertGitRef(clip(value || fallback, 120));
+  } catch {
+    return fallback;
+  }
+}
+
 function clip(value: string, max: number): string {
   const trimmed = value.trim();
   return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
@@ -297,8 +306,8 @@ export async function importGithubRepository(
         summary: clip(`${pull.body}\n\nImported from GitHub pull request ${pull.number}.`.trim(), 2000),
         authorId: null,
         reviewerId: null,
-        sourceRef: clip(pull.sourceRef || "unknown", 120),
-        targetRef: clip(pull.targetRef || info.defaultBranch || "main", 120),
+        sourceRef: importedRef(pull.sourceRef, "imported"),
+        targetRef: importedRef(pull.targetRef || info.defaultBranch, "main"),
         issueId: null,
       });
       if (pull.merged) await updateReviewStatus(review.id, "landed");

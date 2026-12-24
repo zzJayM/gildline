@@ -1,5 +1,6 @@
 import { handleRouteError, readJsonBody } from "@/lib/http";
 import { publishSite, saveSite } from "@/lib/sites";
+import { assertGitBranch, assertRepoPath } from "@/lib/git-ref";
 import { optionalText, requireText } from "@/lib/validate";
 
 export async function POST(request: Request) {
@@ -8,8 +9,8 @@ export async function POST(request: Request) {
     const site = await saveSite({
       repositoryId: requireText(body.repositoryId, "Repository", 80),
       name: requireText(body.name, "Site name", 40),
-      branch: requireText(body.branch, "Branch", 80),
-      folder: optionalText(body.folder, "Folder", 120),
+      branch: assertGitBranch(requireText(body.branch, "Branch", 80)),
+      folder: assertRepoPath(optionalText(body.folder, "Folder", 120), "Folder"),
     });
     const published = body.publish ? await publishSite(site.id) : site;
     return Response.json(published);

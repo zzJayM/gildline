@@ -4,6 +4,7 @@ import path from "node:path";
 import { currentActor, currentWorkspaceId } from "./actor";
 import { dataRoot } from "./data-root";
 import { iso, newId, sql } from "./db";
+import { assertGitRef, assertRepoPath, gitTreeSpec } from "./git-ref";
 import { InputError } from "./validate";
 
 export type Repository = {
@@ -127,14 +128,17 @@ export async function listBranches(repo: Repository): Promise<string[]> {
 }
 
 export async function listCommits(repo: Repository, ref = "HEAD", limit = 30): Promise<RepoCommit[]> {
+  const safeRef = assertGitRef(ref);
+  const count = Math.min(200, Math.max(1, Math.round(limit) || 30));
   try {
     const output = await runGit([
       "--git-dir",
       repoDiskPath(repo.workspaceId, repo.name),
       "log",
-      ref,
-      `-n${limit}`,
+      `-n${count}`,
       "--format=%H%x09%h%x09%an%x09%s%x09%cI",
+      "--end-of-options",
+      safeRef,
     ]);
     return output
       .split("\n")
@@ -149,9 +153,16 @@ export async function listCommits(repo: Repository, ref = "HEAD", limit = 30): P
 }
 
 export async function listTree(repo: Repository, ref: string, treePath = ""): Promise<RepoEntry[]> {
-  const spec = treePath ? `${ref}:${treePath}` : ref;
+  const spec = gitTreeSpec(ref, treePath);
   try {
-    const output = await runGit(["--git-dir", repoDiskPath(repo.workspaceId, repo.name), "ls-tree", "-l", spec]);
+    const output = await runGit([
+      "--git-dir",
+      repoDiskPath(repo.workspaceId, repo.name),
+      "ls-tree",
+      "-l",
+      "--end-of-options",
+      spec,
+    ]);
     return output
       .split("\n")
       .filter(Boolean)
@@ -167,41 +178,106 @@ export async function listTree(repo: Repository, ref: string, treePath = ""): Pr
 }
 
 export async function readBlob(repo: Repository, ref: string, filePath: string): Promise<string> {
-  return runGit(["--git-dir", repoDiskPath(repo.workspaceId, repo.name), "show", `${ref}:${filePath}`]);
+  const safePath = assertRepoPath(filePath);
+  if (!safePath) throw new InputError("Path is not valid");
+  return runGit([
+    "--git-dir",
+    repoDiskPath(repo.workspaceId, repo.name),
+    "show",
+    "--end-of-options",
+    gitTreeSpec(ref, safePath),
+  ]);
+}
+
+export async function readBlobBytes(repo: Repository, ref: string, filePath: string, maxBytes: number): Promise<Buffer> {
+  const safePath = assertRepoPath(filePath);
+  if (!safePath) throw new InputError("Path is not valid");
+  return runGitBuffer(
+    ["--git-dir", repoDiskPath(repo.workspaceId, repo.name), "show", "--end-of-options", gitTreeSpec(ref, safePath)],
+    maxBytes,
+  );
 }
 
 export async function objectKind(repo: Repository, ref: string, filePath: string): Promise<"blob" | "tree" | null> {
+  const safePath = assertRepoPath(filePath);
+  if (!safePath) return null;
   try {
-    const kind = (await runGit(["--git-dir", repoDiskPath(repo.workspaceId, repo.name), "cat-file", "-t", `${ref}:${filePath}`])).trim();
+    const kind = (
+      await runGit([
+        "--git-dir",
+        repoDiskPath(repo.workspaceId, repo.name),
+        "cat-file",
+        "-t",
+        "--end-of-options",
+        gitTreeSpec(ref, safePath),
+      ])
+    ).trim();
     if (kind === "blob" || kind === "tree") return kind;
     return null;
-  } catch {
+  } catch (error) {
+    if (error instanceof InputError) throw error;
     return null;
   }
 }
 
 export async function resolveCommit(repo: Repository, ref: string): Promise<string | null> {
+  const safeRef = assertGitRef(ref);
   try {
-    return (await runGit(["--git-dir", repoDiskPath(repo.workspaceId, repo.name), "rev-parse", ref])).trim();
-  } catch {
+    return (
+      await runGit([
+        "--git-dir",
+        repoDiskPath(repo.workspaceId, repo.name),
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        safeRef,
+      ])
+    ).trim();
+  } catch (error) {
+    if (error instanceof InputError) throw error;
     return null;
   }
 }
 
 export function runGit(args: string[], cwd?: string, env?: NodeJS.ProcessEnv): Promise<string> {
+  return runGitBuffer(args, 8 * 1024 * 1024, cwd, env).then((body) => body.toString("utf8"));
+}
+
+export function runGitBuffer(
+  args: string[],
+  maxBytes: number,
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
+    const chunks: Buffer[] = [];
+    let received = 0;
     let stderr = "";
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGKILL");
+      reject(error);
+    };
     child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      received += buffer.length;
+      if (received > maxBytes) {
+        fail(new InputError("The Git output is too large"));
+        return;
+      }
+      chunks.push(buffer);
     });
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
     });
-    child.on("error", reject);
+    child.on("error", (error) => fail(error instanceof Error ? error : new Error("Git failed")));
     child.on("close", (code) => {
-      if (code === 0) resolve(stdout);
+      if (settled) return;
+      settled = true;
+      if (code === 0) resolve(Buffer.concat(chunks));
       else reject(new Error(stderr.trim() || `git exited ${code}`));
     });
   });

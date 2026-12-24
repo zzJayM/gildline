@@ -23,12 +23,22 @@ import { assertSignupAllowed, signupClientKey } from "../src/lib/rate-limit";
 import { hashSecret, verifySecret } from "../src/lib/password";
 import { RateLimitError, resetRateLimitsForTests } from "../src/lib/rate-limit";
 import { safeNextPath } from "../src/lib/redirect";
-import { createRepository, repoDiskPath, runGit } from "../src/lib/repos";
+import { POST as createReviewRoute } from "../src/app/api/reviews/route";
+import { POST as saveSiteRoute } from "../src/app/api/sites/route";
+import { POST as scanRoute } from "../src/app/api/scans/route";
+import { POST as buildRoute } from "../src/app/api/repos/[name]/build/route";
+import { reviewDiff } from "../src/lib/diffs";
+import { assertGitRef, assertRepoPath } from "../src/lib/git-ref";
+import { mergeBranch } from "../src/lib/protect";
+import { createRepository, listCommits, listTree, readBlob, repoDiskPath, resolveCommit, runGit } from "../src/lib/repos";
+import { scanRepository } from "../src/lib/scan";
+import { publishSite, MAX_PUBLISH_FILE_BYTES, MAX_PUBLISH_FILES, readPublishedSite, saveSite, siteRoot } from "../src/lib/sites";
+import { createReview, getProjectByKey } from "../src/lib/store";
 import { isPublicPath, requiresSession } from "../src/lib/public-paths";
 import { isInside } from "../src/lib/safe-path";
 import { actorFromSessionToken, createSession, sessionCookie } from "../src/lib/session";
-import { PUBLISHED_SITE_CSP, publishedSiteHeaders, readPublishedSite, saveSite, siteRoot } from "../src/lib/sites";
-import { getProjectByKey, getRun, resetReadyForTests, resetSampleWorkshop } from "../src/lib/store";
+import { PUBLISHED_SITE_CSP, publishedSiteHeaders } from "../src/lib/sites";
+import { getRun, resetReadyForTests, resetSampleWorkshop } from "../src/lib/store";
 
 afterEach(async () => {
   delete process.env.CURSOR_APP_ID;
@@ -534,6 +544,161 @@ describe("release files, symlinks, and git http", () => {
     expect(source).toContain("publicKeySignatureValid");
     expect(source).toContain("sshGitEnv");
     expect(source).not.toContain("...process.env");
+  });
+
+  it("rejects option-like Git refs and keeps published binary files intact", async () => {
+    expect(() => assertGitRef("--output=/tmp/gildline-ref")).toThrow(/not valid/);
+    expect(() => assertGitRef("-n1")).toThrow(/not valid/);
+    expect(() => assertRepoPath("../secret")).toThrow(/not valid/);
+
+    const project = await getProjectByKey("HARBOR");
+    const repo = await createRepository({ name: "ref-guard", summary: "Ref guard", projectId: project!.id });
+    const work = await mkdtemp(path.join(tmpdir(), "gildline-ref-"));
+    const marker = path.join(tmpdir(), `gildline-option-${crypto.randomUUID()}`);
+    try {
+      await runGit(["init", "-b", "main"], work);
+      await runGit(["config", "user.email", "ada@example.com"], work);
+      await runGit(["config", "user.name", "Ada Voss"], work);
+      await writeFile(path.join(work, "index.html"), "<h1>Harbor</h1>\n");
+      const binary = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x80, 0x0a]);
+      await writeFile(path.join(work, "logo.png"), binary);
+      await runGit(["add", "."], work);
+      await runGit(["commit", "-m", "Add a page and an image"], work);
+      await runGit(["checkout", "-b", "topic"], work);
+      await writeFile(path.join(work, "index.html"), "<h1>Changed</h1>\n");
+      await runGit(["add", "index.html"], work);
+      await runGit(["commit", "-m", "Change the page"], work);
+      await runGit(["remote", "add", "gildline", repoDiskPath(repo.workspaceId, repo.name)], work);
+      await runGit(["push", "gildline", "main", "topic"], work);
+
+      await expect(listCommits(repo, "--output=" + marker)).rejects.toThrow(/not valid/);
+      await expect(listTree(repo, "-n1")).rejects.toThrow(/not valid/);
+      await expect(readBlob(repo, "main", "../index.html")).rejects.toThrow(/not valid/);
+      await expect(resolveCommit(repo, "--output=" + marker)).rejects.toThrow(/not valid/);
+      await expect(mergeBranch(repo, "--output=" + marker, "main")).rejects.toThrow(/not valid/);
+      await expect(mergeBranch(repo, "topic", "-n1")).rejects.toThrow(/not valid/);
+      await expect(scanRepository(repo.id, "--output=" + marker)).rejects.toThrow(/not valid/);
+      await expect(saveSite({ repositoryId: repo.id, name: "bad-site", branch: "--output=" + marker, folder: "" })).rejects.toThrow(
+        /not valid/,
+      );
+      await expect(
+        createReview({
+          projectId: project!.id,
+          title: "Bad target",
+          summary: "",
+          authorId: null,
+          reviewerId: null,
+          sourceRef: "topic",
+          targetRef: "--output=" + marker,
+          issueId: null,
+        }),
+      ).rejects.toThrow(/not valid/);
+
+      const reviewResponse = await createReviewRoute(
+        new Request("http://gildline.test/api/reviews", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            projectId: project!.id,
+            title: "Option target",
+            sourceRef: "topic",
+            targetRef: "--output=" + marker,
+          }),
+        }),
+      );
+      expect(reviewResponse.status).toBe(400);
+
+      const siteResponse = await saveSiteRoute(
+        new Request("http://gildline.test/api/sites", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ repositoryId: repo.id, name: "option-site", branch: "-n1", folder: "" }),
+        }),
+      );
+      expect(siteResponse.status).toBe(400);
+
+      const scanResponse = await scanRoute(
+        new Request("http://gildline.test/api/scans", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ repositoryId: repo.id, ref: "--output=" + marker }),
+        }),
+      );
+      expect(scanResponse.status).toBe(400);
+
+      await saveBuildDefinition({ repositoryId: repo.id, steps: "true", timeoutSeconds: 20, allowNetwork: false });
+      const buildResponse = await buildRoute(
+        new Request("http://gildline.test/api/repos/ref-guard/build", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ start: true, ref: "-n1" }),
+        }),
+        { params: Promise.resolve({ name: "ref-guard" }) },
+      );
+      expect(buildResponse.status).toBe(400);
+
+      const stored = await createReview({
+        projectId: project!.id,
+        title: "Safe refs",
+        summary: "",
+        authorId: null,
+        reviewerId: null,
+        sourceRef: "topic",
+        targetRef: "main",
+        issueId: null,
+      });
+      await sql("update reviews set target_ref = $2 where id = $1", [stored.id, "--output=" + marker]);
+      const diff = await reviewDiff(stored.id);
+      expect(diff.files).toEqual([]);
+      expect(diff.note).toMatch(/could not read/);
+
+      const site = await saveSite({ repositoryId: repo.id, name: "binary-site", branch: "main", folder: "" });
+      await publishSite(site.id);
+      const slug = (await sql<{ slug: string }>("select slug from workspaces where id = $1", [repo.workspaceId]))[0].slug;
+      const published = await readPublishedSite(slug, "binary-site", "logo.png");
+      expect(published?.body.equals(binary)).toBe(true);
+
+      await expect(readFile(marker)).rejects.toThrow();
+
+      const wide = await createRepository({ name: "wide-site", summary: "Many files", projectId: null });
+      const wideWork = await mkdtemp(path.join(tmpdir(), "gildline-wide-"));
+      try {
+        await runGit(["init", "-b", "main"], wideWork);
+        await runGit(["config", "user.email", "ada@example.com"], wideWork);
+        await runGit(["config", "user.name", "Ada Voss"], wideWork);
+        for (let index = 0; index < MAX_PUBLISH_FILES + 1; index += 1) {
+          await writeFile(path.join(wideWork, `file-${index}.txt`), "x");
+        }
+        await runGit(["add", "."], wideWork);
+        await runGit(["commit", "-m", "Add too many files"], wideWork);
+        await runGit(["remote", "add", "gildline", repoDiskPath(wide.workspaceId, wide.name)], wideWork);
+        await runGit(["push", "gildline", "main"], wideWork);
+        const wideSite = await saveSite({ repositoryId: wide.id, name: "wide-site", branch: "main", folder: "" });
+        await expect(publishSite(wideSite.id)).rejects.toThrow(/too many files/);
+      } finally {
+        await rm(wideWork, { recursive: true, force: true });
+      }
+
+      const heavy = await createRepository({ name: "heavy-site", summary: "Large file", projectId: null });
+      const heavyWork = await mkdtemp(path.join(tmpdir(), "gildline-heavy-"));
+      try {
+        await runGit(["init", "-b", "main"], heavyWork);
+        await runGit(["config", "user.email", "ada@example.com"], heavyWork);
+        await runGit(["config", "user.name", "Ada Voss"], heavyWork);
+        await writeFile(path.join(heavyWork, "big.bin"), Buffer.alloc(MAX_PUBLISH_FILE_BYTES + 1, 7));
+        await runGit(["add", "."], heavyWork);
+        await runGit(["commit", "-m", "Add a large file"], heavyWork);
+        await runGit(["remote", "add", "gildline", repoDiskPath(heavy.workspaceId, heavy.name)], heavyWork);
+        await runGit(["push", "gildline", "main"], heavyWork);
+        const heavySite = await saveSite({ repositoryId: heavy.id, name: "heavy-site", branch: "main", folder: "" });
+        await expect(publishSite(heavySite.id)).rejects.toThrow(/too large/);
+      } finally {
+        await rm(heavyWork, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(work, { recursive: true, force: true });
+      await rm(marker, { force: true });
+    }
   });
 });
 

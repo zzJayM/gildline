@@ -1,6 +1,7 @@
 import { enqueueBuild, saveBuildDefinition } from "@/lib/builds";
 import { handleRouteError, readJsonBody } from "@/lib/http";
 import { getRepository } from "@/lib/repos";
+import { assertGitRef } from "@/lib/git-ref";
 import { InputError, requireText } from "@/lib/validate";
 
 export async function POST(request: Request, context: { params: Promise<{ name: string }> }) {
@@ -20,7 +21,7 @@ export async function POST(request: Request, context: { params: Promise<{ name: 
     if (body.start) {
       const runId = await enqueueBuild({
         repository,
-        ref: String(body.ref ?? repository.defaultBranch),
+        ref: assertGitRef(String(body.ref ?? repository.defaultBranch)),
         triggeredBy: "manual",
       });
       return Response.json({ ok: true, runId }, { status: 201 });

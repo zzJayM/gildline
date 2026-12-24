@@ -1,5 +1,6 @@
 import { handleRouteError, readJsonBody } from "@/lib/http";
 import { createReview, getIssueById, listPeople, listProjects } from "@/lib/store";
+import { assertGitRef } from "@/lib/git-ref";
 import { InputError, optionalText, requireText } from "@/lib/validate";
 
 export async function POST(request: Request) {
@@ -24,8 +25,8 @@ export async function POST(request: Request) {
       summary: optionalText(body.summary, "Summary", 2000),
       authorId,
       reviewerId,
-      sourceRef: requireText(body.sourceRef, "Source", 80),
-      targetRef: optionalText(body.targetRef, "Target", 80) || "main",
+      sourceRef: assertGitRef(requireText(body.sourceRef, "Source", 80), "Source"),
+      targetRef: assertGitRef(optionalText(body.targetRef, "Target", 80) || "main", "Target"),
       issueId,
     });
     return Response.json(review, { status: 201 });

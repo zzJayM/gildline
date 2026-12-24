@@ -1,6 +1,7 @@
 import { currentActor, currentWorkspaceId } from "./actor";
 import { iso, newId, sql } from "./db";
 import { getBranchRule, mergeBranch } from "./protect";
+import { assertGitRef } from "./git-ref";
 import { getRepositoryById, repoDiskPath, runGit } from "./repos";
 import { getReview, updateReviewStatus } from "./store";
 import { InputError } from "./validate";
@@ -39,12 +40,15 @@ export async function reviewDiff(reviewId: string): Promise<{ files: DiffFile[];
   const repo = await getRepositoryById(review.repositoryId);
   if (!repo) return { files: [], note: "The connected repository is no longer available." };
   try {
+    const targetRef = assertGitRef(review.targetRef, "Target");
+    const sourceRef = assertGitRef(review.sourceRef, "Source");
     const raw = await runGit([
       "--git-dir",
       repoDiskPath(repo.workspaceId, repo.name),
       "diff",
       "--no-color",
-      `${review.targetRef}...${review.sourceRef}`,
+      "--end-of-options",
+      `${targetRef}...${sourceRef}`,
     ]);
     if (!raw.trim()) return { files: [], note: "These refs have no line changes." };
     return { files: parseUnifiedDiff(raw), note: "" };

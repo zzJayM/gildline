@@ -1,5 +1,6 @@
 import { currentWorkspaceId } from "./actor";
 import { iso, newId, sql } from "./db";
+import { assertGitRef, assertRepoPath } from "./git-ref";
 import { getRepositoryById, repoDiskPath, runGit } from "./repos";
 import { queryVulnerabilities, vulnerabilityDatabaseEnabled, type DependencyQuery } from "./vulns";
 import { InputError } from "./validate";
@@ -44,13 +45,14 @@ export type ScanRun = {
 export async function scanRepository(repositoryId: string, ref: string): Promise<ScanRun> {
   const repo = await getRepositoryById(repositoryId);
   if (!repo) throw new InputError("Repository not found");
+  const safeRef = assertGitRef(ref);
   const workspaceId = await currentWorkspaceId();
   const id = newId();
   const startedAt = new Date().toISOString();
   await sql(
     `insert into scan_runs (id, workspace_id, repository_id, ref, status, summary, checks, started_at, finished_at)
      values ($1,$2,$3,$4,'running','','',$5,null)`,
-    [id, workspaceId, repo.id, ref, startedAt],
+    [id, workspaceId, repo.id, safeRef, startedAt],
   );
 
   const checks: string[] = [];
@@ -59,18 +61,36 @@ export async function scanRepository(repositoryId: string, ref: string): Promise
   const disk = repoDiskPath(repo.workspaceId, repo.name);
   let files: string[] = [];
   try {
-    const listed = await runGit(["--git-dir", disk, "ls-tree", "-r", "--name-only", ref]);
-    files = listed.split("\n").map((line) => line.trim()).filter(Boolean);
-    checks.push(`Read ${files.length} files from ${ref}.`);
+    const listed = await runGit([
+      "--git-dir",
+      disk,
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "--end-of-options",
+      safeRef,
+    ]);
+    files = listed
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .flatMap((file) => {
+        try {
+          return [assertRepoPath(file)];
+        } catch {
+          return [];
+        }
+      });
+    checks.push(`Read ${files.length} files from ${safeRef}.`);
   } catch {
-    checks.push(`Could not read ${ref}. The scan did not inspect repository files.`);
+    checks.push(`Could not read ${safeRef}. The scan did not inspect repository files.`);
     return finishScan(id, workspaceId, "failed", "The scan did not run because the ref could not be read.", checks, []);
   }
 
   for (const file of files.slice(0, 400)) {
     let body = "";
     try {
-      body = await runGit(["--git-dir", disk, "show", `${ref}:${file}`]);
+      body = await runGit(["--git-dir", disk, "show", "--end-of-options", `${safeRef}:${file}`]);
     } catch {
       continue;
     }

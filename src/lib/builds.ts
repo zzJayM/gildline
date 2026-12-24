@@ -7,6 +7,7 @@ import { dataRoot } from "./data-root";
 import { currentWorkspaceId, runWithActor } from "./actor";
 import { actorForUser } from "./accounts";
 import { newId, sql } from "./db";
+import { assertGitRef } from "./git-ref";
 import { getRepositoryById, repoDiskPath, resolveCommit, type Repository } from "./repos";
 import { RateLimitError } from "./rate-limit";
 import { evaluateAlerts } from "./store";
@@ -85,8 +86,9 @@ export async function enqueueBuild(input: {
 }): Promise<string> {
   const definition = await getBuildDefinition(input.repository.id);
   if (!definition) throw new InputError("Save build steps before starting a build");
-  const commit = await resolveCommit(input.repository, input.ref);
-  if (!commit) throw new InputError("Push a commit before starting a build");
+  const ref = assertGitRef(input.ref);
+  const commit = await resolveCommit(input.repository, ref);
+  if (!commit || !/^[0-9a-f]{40,64}$/.test(commit)) throw new InputError("Push a commit before starting a build");
   const runId = newId();
   const startedAt = new Date().toISOString();
   const projectId = input.repository.projectId;
@@ -101,7 +103,7 @@ export async function enqueueBuild(input: {
       projectId,
       `build ${input.repository.name}`,
       startedAt,
-      input.ref,
+      ref,
       commit.slice(0, 12),
       input.triggeredBy,
       input.repository.workspaceId,
@@ -159,6 +161,7 @@ async function executeBuild(
   let log = `Checking out ${commit}\n`;
   try {
     await runHost("git", ["clone", "--no-hardlinks", repoDiskPath(repository.workspaceId, repository.name), work]);
+    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new InputError("The build commit is not valid");
     await runHost("git", ["-C", work, "checkout", "--detach", commit]);
     const script = path.join(process.cwd(), "scripts", "sandbox-build.sh");
     const result = await runSandbox(script, work, definition);
