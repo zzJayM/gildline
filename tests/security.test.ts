@@ -33,6 +33,8 @@ import { mergeBranch } from "../src/lib/protect";
 import { createRepository, listCommits, listTree, readBlob, repoDiskPath, resolveCommit, runGit } from "../src/lib/repos";
 import { scanRepository } from "../src/lib/scan";
 import { publishSite, MAX_PUBLISH_FILE_BYTES, MAX_PUBLISH_FILES, readPublishedSite, saveSite, siteRoot } from "../src/lib/sites";
+import { POSTGRES_ROW_LIMIT, querySource, saveSource } from "../src/lib/sources";
+import { sendSmtpMail, smtpDataBody, smtpEnvelopeAddress, smtpSubject } from "../src/lib/smtp";
 import { createReview, getProjectByKey } from "../src/lib/store";
 import { isPublicPath, requiresSession } from "../src/lib/public-paths";
 import { isInside } from "../src/lib/safe-path";
@@ -698,6 +700,99 @@ describe("release files, symlinks, and git http", () => {
     } finally {
       await rm(work, { recursive: true, force: true });
       await rm(marker, { force: true });
+    }
+  });
+
+  it("bounds PostgreSQL queries and drops a saved secret when the endpoint changes", { timeout: 15000 }, async () => {
+    await saveSource({
+      name: "bound-db",
+      kind: "postgres",
+      endpoint: "127.0.0.1",
+      secret: "gildline",
+      databaseName: "gildline_source",
+      username: "gildline",
+    });
+    const many = await querySource("bound-db", `select generate_series(1, ${POSTGRES_ROW_LIMIT + 25}) as n`);
+    expect(many.status).toBe("Queried PostgreSQL.");
+    expect(many.rows).toHaveLength(POSTGRES_ROW_LIMIT);
+
+    const slow = await querySource("bound-db", "select pg_sleep(8)");
+    expect(slow.status).toMatch(/did not run/);
+    expect(slow.rows).toHaveLength(0);
+
+    await saveSource({
+      name: "bound-db",
+      kind: "postgres",
+      endpoint: "127.0.0.1",
+      secret: "",
+      databaseName: "gildline_source",
+      username: "gildline",
+    });
+    const kept = await sql<{ secret: string }>("select secret from data_sources where name = 'bound-db'");
+    expect(kept[0]?.secret).toBe("gildline");
+
+    await saveSource({
+      name: "bound-db",
+      kind: "postgres",
+      endpoint: "127.0.0.2",
+      secret: "",
+      databaseName: "gildline_source",
+      username: "gildline",
+    });
+    const cleared = await sql<{ secret: string; endpoint: string }>("select secret, endpoint from data_sources where name = 'bound-db'");
+    expect(cleared[0]?.endpoint).toBe("127.0.0.2");
+    expect(cleared[0]?.secret).toBe("");
+  });
+
+  it("rejects SMTP header injection and normalizes the message body", async () => {
+    expect(() => smtpEnvelopeAddress("alerts@example.com\r\nBcc: evil@example.com", "From")).toThrow(/not a valid/);
+    expect(() => smtpEnvelopeAddress("alerts@example.com>", "To")).toThrow(/not a valid/);
+    expect(smtpSubject("Ready\r\nBcc: evil@example.com")).toBe("Ready Bcc: evil@example.com");
+    expect(smtpDataBody("hello\n.hidden\rstill")).toBe("hello\r\n..hidden\r\nstill");
+    await expect(
+      sendSmtpMail(
+        {
+          host: "127.0.0.1",
+          port: 1,
+          user: "",
+          pass: "",
+          from: "alerts@example.com\nBcc: evil@example.com",
+          secure: false,
+          startTls: false,
+        },
+        "ops@example.com",
+        "Alert",
+        "body",
+      ),
+    ).rejects.toThrow(/not a valid/);
+  });
+
+  it("removes a fallback deploy checkout so the same build can be deployed again", async () => {
+    const project = await getProjectByKey("HARBOR");
+    const repo = await createRepository({ name: "redeploy-ship", summary: "Redeploy", projectId: project!.id });
+    const work = await mkdtemp(path.join(tmpdir(), "gildline-redeploy-"));
+    try {
+      await runGit(["init", "-b", "main"], work);
+      await runGit(["config", "user.email", "ada@example.com"], work);
+      await runGit(["config", "user.name", "Ada Voss"], work);
+      await writeFile(path.join(work, "index.html"), "<h1>Again</h1>\n");
+      await runGit(["add", "."], work);
+      await runGit(["commit", "-m", "Add a page"], work);
+      await runGit(["remote", "add", "gildline", repoDiskPath(repo.workspaceId, repo.name)], work);
+      await runGit(["push", "gildline", "main"], work);
+      await saveBuildDefinition({ repositoryId: repo.id, steps: "test -f index.html", timeoutSeconds: 20, allowNetwork: false });
+      const runId = await enqueueBuild({ repository: repo, ref: "main", triggeredBy: "test" });
+      await waitForBuild(runId, 25000);
+      expect((await getRun(runId))?.status).toBe("passed");
+      await rm(path.join(dataRoot(), "artifacts", runId), { recursive: true, force: true });
+
+      await deployRun({ runId, environment: "test" });
+      await deployRun({ runId, environment: "live" });
+      expect((await readDeployedFile(repo.workspaceId, project!.key, "live", "index.html"))?.body.toString()).toContain("Again");
+      const leftovers = await readdir(path.join(dataRoot(), "deploys", "checkout")).catch(() => []);
+      expect(leftovers.some((name) => name === runId || name.startsWith(`${runId}-`))).toBe(false);
+    } finally {
+      await rm(work, { recursive: true, force: true });
     }
   });
 });

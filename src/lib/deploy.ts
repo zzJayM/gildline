@@ -1,4 +1,4 @@
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { currentActor, currentWorkspaceId } from "./actor";
 import { readContainedFile } from "./contained-file";
@@ -38,12 +38,17 @@ export async function deployRun(input: { runId: string; environment: string }): 
     await copyReleaseTree(artifact, target);
     log = `Copied build files from ${run.id} into ${input.environment}.\n`;
   } catch {
-    const work = path.join(dataRoot(), "deploys", "checkout", run.id);
-    await mkdir(path.dirname(work), { recursive: true });
-    await runGit(["clone", "--no-hardlinks", repoDiskPath(repo.workspaceId, repo.name), work]);
-    await runGit(["-C", work, "checkout", "--detach", commit]);
-    await copyReleaseTree(work, target);
-    log = `Checked out ${commit} into ${input.environment} because no saved build files were found.\n`;
+    const work = path.join(dataRoot(), "deploys", "checkout", `${run.id}-${newId()}`);
+    await rm(work, { recursive: true, force: true });
+    try {
+      await mkdir(path.dirname(work), { recursive: true });
+      await runGit(["clone", "--no-hardlinks", repoDiskPath(repo.workspaceId, repo.name), work]);
+      await runGit(["-C", work, "checkout", "--detach", commit]);
+      await copyReleaseTree(work, target);
+      log = `Checked out ${commit} into ${input.environment} because no saved build files were found.\n`;
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
   }
   const files = await readdir(target);
   log += `Environment now holds ${files.length} top-level entries.\n`;

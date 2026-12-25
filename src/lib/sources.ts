@@ -38,22 +38,24 @@ export async function saveSource(input: {
     else await assertSafeHttpUrl(input.endpoint.trim(), "Data source");
   }
   const workspaceId = await currentWorkspaceId();
-  const existing = await sql<{ id: string; secret: string }>(
-    "select id, secret from data_sources where workspace_id = $1 and name = $2",
+  const existing = await sql<{ id: string; secret: string; endpoint: string }>(
+    "select id, secret, endpoint from data_sources where workspace_id = $1 and name = $2",
     [workspaceId, name],
   );
-  const secret = input.secret || existing[0]?.secret || "";
+  const endpoint = normalizeEndpoint(input.endpoint);
+  const endpointChanged = Boolean(existing[0] && normalizeEndpoint(existing[0].endpoint) !== endpoint);
+  const secret = input.secret || (endpointChanged ? "" : existing[0]?.secret || "");
   const id = existing[0]?.id ?? newId();
   if (existing[0]) {
     await sql(
       "update data_sources set kind = $2, endpoint = $3, secret = $4, database_name = $5, username = $6 where id = $1",
-      [id, input.kind, input.endpoint.trim(), secret, input.databaseName.trim(), input.username.trim()],
+      [id, input.kind, endpoint, secret, input.databaseName.trim(), input.username.trim()],
     );
   } else {
     await sql(
       `insert into data_sources (id, workspace_id, name, kind, endpoint, secret, database_name, username, created_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [id, workspaceId, name, input.kind, input.endpoint.trim(), secret, input.databaseName.trim(), input.username.trim(), new Date().toISOString()],
+      [id, workspaceId, name, input.kind, endpoint, secret, input.databaseName.trim(), input.username.trim(), new Date().toISOString()],
     );
   }
   const rows = await sql<Record<string, unknown>>("select * from data_sources where id = $1", [id]);
@@ -106,15 +108,23 @@ async function queryPostgres(
     user: source.username || "postgres",
     password: source.secret,
     connectionTimeoutMillis: 4000,
+    statement_timeout: POSTGRES_QUERY_TIMEOUT_MS,
+    query_timeout: POSTGRES_QUERY_TIMEOUT_MS,
   });
   try {
     await client.connect();
-    const result = await client.query(trimmed);
-    return {
-      status: "Queried PostgreSQL.",
-      columns: result.fields.map((field) => field.name),
-      rows: result.rows.map((row) => result.fields.map((field) => String(row[field.name] ?? ""))),
-    };
+    await client.query("begin transaction read only");
+    try {
+      await client.query(`set local statement_timeout = ${POSTGRES_QUERY_TIMEOUT_MS}`);
+      const result = await client.query(`select * from (${trimmed}) as gildline_query limit ${POSTGRES_ROW_LIMIT}`);
+      return {
+        status: "Queried PostgreSQL.",
+        columns: result.fields.map((field) => field.name),
+        rows: result.rows.map((row) => result.fields.map((field) => String(row[field.name] ?? ""))),
+      };
+    } finally {
+      await client.query("rollback").catch(() => undefined);
+    }
   } catch (error) {
     return {
       status: `PostgreSQL query did not run: ${error instanceof Error ? error.message : "connection failed"}`,
@@ -124,6 +134,13 @@ async function queryPostgres(
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+export const POSTGRES_QUERY_TIMEOUT_MS = 5000;
+export const POSTGRES_ROW_LIMIT = 500;
+
+function normalizeEndpoint(endpoint: string): string {
+  return endpoint.trim().replace(/\/+$/, "");
 }
 
 async function queryCloud(

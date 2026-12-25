@@ -29,6 +29,10 @@ export function smtpConfig(): SmtpConfig | null {
 }
 
 export async function sendSmtpMail(config: SmtpConfig, to: string, subject: string, text: string): Promise<void> {
+  const from = smtpEnvelopeAddress(config.from, "From");
+  const recipient = smtpEnvelopeAddress(to, "To");
+  const safeSubject = smtpSubject(subject);
+  const safeText = smtpDataBody(text);
   let socket: net.Socket = await connect(config);
   let replies = replyReader(socket);
   try {
@@ -45,16 +49,36 @@ export async function sendSmtpMail(config: SmtpConfig, to: string, subject: stri
       await command(socket, replies, Buffer.from(config.user).toString("base64"), 334);
       await command(socket, replies, Buffer.from(config.pass).toString("base64"), 235);
     }
-    await command(socket, replies, `MAIL FROM:<${config.from}>`, 250);
-    await command(socket, replies, `RCPT TO:<${to}>`, 250);
+    await command(socket, replies, `MAIL FROM:<${from}>`, 250);
+    await command(socket, replies, `RCPT TO:<${recipient}>`, 250);
     await command(socket, replies, "DATA", 354);
-    const body = [`From: ${config.from}`, `To: ${to}`, `Subject: ${subject}`, "", text.replace(/^\./gm, ".."), "."].join("\r\n");
+    const body = [`From: ${from}`, `To: ${recipient}`, `Subject: ${safeSubject}`, "", safeText, "."].join("\r\n");
     socket.write(`${body}\r\n`);
     expectCode(await replies.next(), 250);
     await command(socket, replies, "QUIT", 221);
   } finally {
     socket.end();
   }
+}
+
+const SMTP_CONTROL = /[\u0000-\u001f\u007f]/g;
+
+export function smtpEnvelopeAddress(value: string, field: string): string {
+  const address = value.trim();
+  SMTP_CONTROL.lastIndex = 0;
+  if (!address || SMTP_CONTROL.test(address) || address.includes("<") || address.includes(">")) {
+    throw new Error(`${field} is not a valid email address`);
+  }
+  return address;
+}
+
+export function smtpSubject(value: string): string {
+  return value.replace(SMTP_CONTROL, " ").replace(/\s+/g, " ").trim();
+}
+
+export function smtpDataBody(text: string): string {
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+  return normalized.replace(/^\./gm, "..");
 }
 
 function connect(config: SmtpConfig): Promise<net.Socket> {
